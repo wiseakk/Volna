@@ -54,6 +54,12 @@ def exercise(root: Path):
         process = subprocess.Popen(["target/release/volna", music], stdin=slave, stdout=slave,
                                    stderr=slave, env=env, preexec_fn=controlling_terminal)
         expect(b"Anchor Track")
+        os.write(master, "и".encode())
+        expect("★".encode())
+        os.write(master, "И".encode())
+        expect(b"Favorite")
+        os.write(master, b"B")
+        expect(b"Tracks")
         os.write(master, "К".encode())
         expect(b"WHOLE LIBRARY")
         os.write(master, b"\x1b")
@@ -62,8 +68,14 @@ def exercise(root: Path):
         expect(b"CRATE MIX")
         os.write(master, b"\r")
         expect(b"queued 6")
+        os.write(master, b"W")
+        expect(b"My Wave on")
+        os.write(master, b"W")
+        expect(b"My Wave off")
         os.write(master, b"q")
         assert process.wait(timeout=6) == 0
+        favorite_ids = json.loads((settings / "favorites.json").read_text())
+        assert len(favorite_ids) == 1 and favorite_ids[0].endswith("/00.flac"), favorite_ids
         state = json.loads((settings / "state.json").read_text())
         assert len(state["queue"]) == 6, state
         assert any(path.endswith("/00.flac") for path in state["queue"]), state

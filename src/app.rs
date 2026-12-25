@@ -5,6 +5,7 @@ use crate::cover::{
     CoverEvent, CoverImage, CoverRequest, Palette, detect_kitty_support, kitty_delete_sequence,
     kitty_placement_sequences, spawn_cover_decode, spawn_cover_load,
 };
+use crate::favorites::Favorites;
 use crate::library::{Library, ScanEvent, load_cached_tracks, spawn_scan};
 use crate::lyrics::{LyricLoad, Lyrics, LyricsEvent};
 use crate::mix::{MixEntry, known_recording, make_mix, make_random_mix};
@@ -24,7 +25,6 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const KITTY_IMAGE_ID: u32 = 7331;
-const TRAIL_ROWS: usize = 96;
 
 /// Alias a ЙЦУКЕН command to the US key at the same physical position.
 /// Text fields keep the original codepoint; this is for commands only.
@@ -313,6 +313,7 @@ pub struct HitAreas {
     pub search_box: Option<Rect>,
     /// Sort control pill in the Tracks list header (click cycles the key).
     pub sort_control: Option<Rect>,
+    pub favorites_control: Option<Rect>,
     /// Direction half of the sort pill (click flips ↑/↓ only, key stays).
     pub sort_direction: Option<Rect>,
     /// Album view (grid/list) selector pill in the Albums list header.
@@ -487,6 +488,13 @@ pub struct App {
     pub view: View,
     pub detail: Option<Detail>,
     pub search: String,
+    pub favorites: Favorites,
+    pub favorites_only: bool,
+    pub radio_enabled: bool,
+    radio_anchor: Option<(usize, String)>,
+    radio_recent: VecDeque<String>,
+    radio_skips: VecDeque<String>,
+    radio_roll: u64,
     pub search_focused: bool,
     pub cursors: [ListCursor; 6],
     pub queue: Vec<Track>,
@@ -563,13 +571,11 @@ pub struct App {
     pub rng_state: u64,
     pub redraw_requested: bool,
     pub focus_mode: bool,
-    pub trail_stage: bool,
     pub lyrics: LyricsState,
     lyric_seek_anchor: Option<f64>,
     pub lyrics_track_id: Option<String>,
     pub lyrics_attempted_id: Option<String>,
     pub visualizer_bands: Vec<f32>,
-    pub spectral_history: VecDeque<Vec<f32>>,
     crate_rng: u64,
     pub visualizer_symbol_phase: u64,
     pub visualizer_handle: Option<VisualizerHandle>,
@@ -608,6 +614,9 @@ impl App {
         let theme = Theme::resolve(&config.theme, &config.colors);
         let kitty_active = kitty_enabled_for(&config);
         let (state, state_warning) = PersistedState::load(&paths.state_file());
+        let favorites_result = Favorites::load(&paths.config_dir.join("favorites.json"));
+        let favorites_warning = favorites_result.is_err();
+        let favorites = favorites_result.unwrap_or_default();
         let cached_tracks = load_cached_tracks(&paths.cache_file());
         let library = Library::with_sort(cached_tracks, config.sort_key, config.sort_desc);
         let volume = state.volume.min(100);
@@ -631,6 +640,13 @@ impl App {
             view: View::Tracks,
             detail: None,
             search: String::new(),
+            favorites,
+            favorites_only: false,
+            radio_enabled: false,
+            radio_anchor: None,
+            radio_recent: VecDeque::new(),
+            radio_skips: VecDeque::new(),
+            radio_roll: seed_rng(),
             search_focused: false,
             cursors: [ListCursor::default(); 6],
             queue: Vec::new(),
@@ -701,13 +717,11 @@ impl App {
             rng_state: seed_rng(),
             redraw_requested: false,
             focus_mode: false,
-            trail_stage: false,
             lyrics: LyricsState::Idle,
             lyric_seek_anchor: None,
             lyrics_track_id: None,
             lyrics_attempted_id: None,
             visualizer_bands: Vec::new(),
-            spectral_history: VecDeque::new(),
             crate_rng: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64)
@@ -757,6 +771,8 @@ impl App {
         let _ = app.start_scan(force_rescan);
         if let Some(warning) = state_warning {
             app.toast_warn(warning);
+        } else if favorites_warning {
+            app.toast_warn("Could not read favorites; original file left untouched");
         }
         app
     }
@@ -920,6 +936,14 @@ impl App {
 
     fn refresh_filters(&mut self) {
         self.filtered.tracks = self.library.filter_tracks(&self.search);
+        if self.favorites_only {
+            self.filtered.tracks.retain(|&index| {
+                self.library
+                    .tracks
+                    .get(index)
+                    .is_some_and(|track| self.favorites.contains(&track.id))
+            });
+        }
         self.filtered.albums = self.library.filter_albums(&self.search);
         self.filtered.artists = self.library.filter_artists(&self.search);
         self.filtered.detail = match self.detail.clone() {
@@ -1063,11 +1087,7 @@ impl App {
             return;
         }
         if self.focus_mode && key.code == KeyCode::Esc {
-            if self.trail_stage {
-                self.toggle_trail_stage();
-            } else {
-                self.toggle_focus_mode();
-            }
+            self.toggle_focus_mode();
             return;
         }
         // Exact user-configured bindings, including literal Cyrillic, win.
@@ -1105,6 +1125,22 @@ impl App {
             self.perform_action(action);
             return;
         }
+        if !ctrl && !alt && matches!(command.code, KeyCode::Char('b' | 'B')) {
+            if key.kind != KeyEventKind::Repeat {
+                if command.code == KeyCode::Char('b') {
+                    self.toggle_selected_favorite();
+                } else {
+                    self.toggle_favorites_view();
+                }
+            }
+            return;
+        }
+        if command.code == KeyCode::Char('W') && !ctrl && !alt {
+            if key.kind != KeyEventKind::Repeat {
+                self.toggle_radio();
+            }
+            return;
+        }
         if command.code == KeyCode::Char('R') && !ctrl {
             if key.kind != KeyEventKind::Repeat {
                 if alt {
@@ -1118,9 +1154,6 @@ impl App {
         if self.focus_mode {
             match command.code {
                 KeyCode::F(1) => self.open_help(),
-                KeyCode::Char('T') if !ctrl && !alt && key.kind != KeyEventKind::Repeat => {
-                    self.toggle_trail_stage();
-                }
                 KeyCode::Right if !ctrl && !alt => self.seek_relative(5.0),
                 KeyCode::Left if !ctrl && !alt => self.seek_relative(-5.0),
                 KeyCode::Char('.') if !ctrl && !alt => self.seek_relative(1.0),
@@ -1368,6 +1401,66 @@ impl App {
         self.show_crate_mix(&seed, 0);
     }
 
+    pub fn toggle_favorites_view(&mut self) {
+        let same_view = !self.focus_mode && self.view == View::Tracks && self.detail.is_none();
+        let show = !same_view || !self.favorites_only;
+        if self.focus_mode {
+            self.toggle_focus_mode();
+        }
+        if !same_view {
+            self.switch_view(View::Tracks);
+        }
+        self.favorites_only = show;
+        *self.cursor_mut(ListKind::Tracks) = ListCursor::default();
+        self.filtered.dirty = true;
+        self.prepare_lists();
+        self.invalidate_hits();
+    }
+
+    fn favorite_target(&self) -> Option<&Track> {
+        if self.focus_mode {
+            return self.active_track();
+        }
+        let kind = self.active_list()?;
+        let row = self.selected(kind);
+        match kind {
+            ListKind::Tracks => self
+                .filtered
+                .tracks
+                .get(row)
+                .and_then(|&index| self.library.tracks.get(index)),
+            ListKind::Detail => self
+                .filtered
+                .detail
+                .get(row)
+                .and_then(|&index| self.library.tracks.get(index)),
+            ListKind::Queue => self.queue.get(row),
+            _ => None,
+        }
+    }
+
+    fn toggle_selected_favorite(&mut self) {
+        self.prepare_lists();
+        let Some(id) = self.favorite_target().map(|track| track.id.clone()) else {
+            self.toast_info("Favorites: select a track first");
+            return;
+        };
+        let path = self.paths.config_dir.join("favorites.json");
+        match self.favorites.toggle(&path, &id) {
+            Ok(starred) => {
+                self.filtered.dirty = true;
+                self.prepare_lists();
+                self.invalidate_hits();
+                if starred {
+                    self.toast_success("Added to favorites");
+                } else {
+                    self.toast_info("Removed from favorites");
+                }
+            }
+            Err(_) => self.toast_error("Couldn't save favorites; original data unchanged"),
+        }
+    }
+
     fn open_random_crate_mix(&mut self) {
         self.crate_rng = self.crate_rng.wrapping_add(0x9e3779b97f4a7c15);
         self.show_random_crate_mix(self.crate_rng, 0);
@@ -1512,6 +1605,17 @@ impl App {
             return;
         }
         let count = tracks.len();
+        self.queue_mix_next(tracks, &order, played);
+        self.toast_success(format!("Crate Mix: queued {count}"));
+    }
+
+    fn queue_mix_next(
+        &mut self,
+        tracks: Vec<(Option<usize>, Track)>,
+        order: &[usize],
+        played: usize,
+    ) {
+        let count = tracks.len();
         if self.queue.is_empty() {
             self.queue_add_tracks(tracks.into_iter().map(|(_, track)| track).collect());
             if self.shuffle {
@@ -1557,7 +1661,99 @@ impl App {
         if self.incoming_deck.is_some() && !self.incoming_matches_next() {
             self.cancel_crossfade();
         }
-        self.toast_success(format!("Crate Mix: queued {count}"));
+    }
+
+    fn remember_radio(list: &mut VecDeque<String>, id: String, cap: usize) {
+        list.retain(|seen| seen != &id);
+        list.push_back(id);
+        if list.len() > cap {
+            list.pop_front();
+        }
+    }
+
+    fn toggle_radio(&mut self) {
+        if self.radio_enabled {
+            self.radio_enabled = false;
+            self.radio_anchor = None;
+            self.toast_info("My Wave off");
+            return;
+        }
+        if self.pending_restore.is_some() && self.scan.scanning {
+            self.toast_info("My Wave: wait for queue restoration");
+            return;
+        }
+        if !self.library.tracks.iter().any(|t| t.local_path().is_some()) {
+            self.toast_info("My Wave needs local tracks");
+            return;
+        }
+        self.radio_enabled = true;
+        self.radio_anchor = None;
+        self.toast_success("My Wave on · W to stop adding");
+        self.prepare_radio();
+    }
+
+    fn prepare_radio(&mut self) {
+        if !self.radio_enabled
+            || self.modal.is_some()
+            || self.repeat == RepeatMode::One
+            || self.pending_restore.is_some()
+            || self
+                .incoming_deck
+                .as_ref()
+                .is_some_and(|deck| matches!(deck.phase, FadePhase::Starting | FadePhase::Mixing))
+        {
+            return;
+        }
+        let anchor = self
+            .current
+            .zip(self.active_track().map(|track| track.id.as_str()));
+        if let Some((index, id)) = anchor {
+            if self
+                .radio_anchor
+                .as_ref()
+                .is_some_and(|(old_index, old_id)| *old_index == index && old_id == id)
+            {
+                return;
+            }
+            let id = id.to_owned();
+            self.radio_anchor = Some((index, id.clone()));
+            Self::remember_radio(&mut self.radio_recent, id, 18);
+        } else if !self.queue.is_empty() {
+            return;
+        }
+
+        self.radio_roll = self.radio_roll.wrapping_add(0x9e3779b97f4a7c15);
+        let Some(track) = crate::radio::recommend(
+            &self.library.tracks,
+            self.active_track(),
+            &self.favorites,
+            &self.radio_recent,
+            &self.radio_skips,
+            self.radio_roll,
+        )
+        .cloned() else {
+            if self.queue.is_empty() {
+                self.radio_enabled = false;
+                self.toast_info("My Wave has no eligible local tracks");
+            }
+            return;
+        };
+        let empty = self.queue.is_empty();
+        let order = self.mix_play_order();
+        let played = self.mix_played_count(&order);
+        let recording = known_recording(&track);
+        let existing = order[played..].iter().copied().find(|&index| {
+            let item = &self.queue[index];
+            item.id == track.id
+                || recording
+                    .as_ref()
+                    .is_some_and(|key| known_recording(item).as_ref() == Some(key))
+        });
+        let resolved = existing.map_or(track, |index| self.queue[index].clone());
+        self.queue_mix_next(vec![(existing, resolved)], &order, played);
+        if empty {
+            self.start_current(false, None);
+        }
     }
 
     fn scroll_crate_mix(&mut self, delta: isize) {
@@ -1670,6 +1866,10 @@ impl App {
                 }
                 if rect_contains(self.hits.sidebar_toggle, pos) {
                     self.toggle_sidebar();
+                    return;
+                }
+                if rect_contains(self.hits.favorites_control, pos) {
+                    self.toggle_favorites_view();
                     return;
                 }
                 if rect_contains(self.hits.sort_direction, pos) {
@@ -2422,26 +2622,7 @@ impl App {
         self.toast_info(format!("Columns: {}", self.config.columns.label()));
     }
 
-    pub(crate) fn visualizer_mode(&self) -> VisualizerMode {
-        if self.focus_mode && self.trail_stage {
-            VisualizerMode::Trail
-        } else {
-            self.config.visualizer_mode
-        }
-    }
-
-    fn toggle_trail_stage(&mut self) {
-        self.trail_stage = !self.trail_stage;
-        self.invalidate_hits();
-        self.redraw_requested = true;
-        if !self.trail_stage && self.config.visualizer_mode != VisualizerMode::Trail {
-            self.spectral_history.clear();
-        }
-    }
-
     fn cycle_visualizer(&mut self, step: i32) {
-        self.trail_stage = false;
-        self.spectral_history.clear();
         let mode = self.config.visualizer_mode;
         self.config.visualizer_mode = if step >= 0 {
             mode.next()
@@ -2539,10 +2720,6 @@ impl App {
     pub fn toggle_focus_mode(&mut self) {
         self.invalidate_hits();
         self.focus_mode = !self.focus_mode;
-        if !self.focus_mode {
-            self.trail_stage = false;
-            self.spectral_history.clear();
-        }
         if self.config.theme == "from_cover" {
             // Entering adopts the cover palette (or the preset when there is
             // none); leaving restores the normal theme.
@@ -3368,6 +3545,16 @@ impl App {
     }
 
     fn next_track(&mut self) {
+        if self.radio_enabled
+            && self.active
+            && !self.awaiting_load
+            && self.duration.is_finite()
+            && self.duration > 0.0
+            && self.position < self.duration * 0.75
+            && let Some(id) = self.active_track().map(|track| track.id.clone())
+        {
+            Self::remember_radio(&mut self.radio_skips, id, 24);
+        }
         if let Some(next) = self.compute_next() {
             self.jump_to_queue_index(next, None);
         } else {
@@ -3773,15 +3960,14 @@ impl App {
 
     /// Updates cover target from the current terminal area and starts loads.
     pub fn prepare(&mut self, area: Rect) -> crate::ui::Layout {
+        self.prepare_radio();
         self.prepare_lists();
         let layout = crate::ui::compute_layout_with(area, self.layout_options());
         let visible = layout.focus
-            && !layout.too_small
-            && (self.trail_stage
-                || layout
-                    .focus_regions(self.visualizer_mode())
-                    .visualizer
-                    .is_some());
+            && layout
+                .focus_regions(self.config.visualizer_mode)
+                .visualizer
+                .is_some();
         self.sync_visualizer_process(visible && self.is_playing());
         self.sync_lyrics();
 
@@ -4043,15 +4229,11 @@ impl App {
         if !self.visualizer_requested
             || !self.focus_mode
             || !self.is_playing()
-            || self.visualizer_mode() == VisualizerMode::Off
+            || self.config.visualizer_mode == VisualizerMode::Off
         {
             return;
         }
-        let trail = self.visualizer_mode() == VisualizerMode::Trail;
-        let fps = self
-            .config
-            .visualizer_fps
-            .clamp(8, if trail { 18 } else { 60 });
+        let fps = self.config.visualizer_fps.clamp(8, 60);
         let interval = Duration::from_micros(1_000_000 / u64::from(fps));
         if now.duration_since(self.last_visualizer_update) < interval {
             return;
@@ -4063,21 +4245,7 @@ impl App {
         let symbols_animated = self.config.visualizer_mode == VisualizerMode::Symbols
             && phase != self.visualizer_symbol_phase
             && bands.iter().any(|b| *b > 0.01);
-        let trail_moving = trail
-            && (bands.iter().any(|b| *b > 0.02)
-                || self
-                    .spectral_history
-                    .iter()
-                    .any(|row| row.iter().any(|b| *b > 0.02)));
-        if trail_moving {
-            if self.spectral_history.len() == TRAIL_ROWS {
-                self.spectral_history.pop_front();
-            }
-            self.spectral_history.push_back(bands.clone());
-        } else if trail {
-            self.spectral_history.clear();
-        }
-        if self.visualizer_bands == bands && !symbols_animated && !trail_moving {
+        if self.visualizer_bands == bands && !symbols_animated {
             return;
         }
         self.visualizer_symbol_phase = phase;
@@ -4094,7 +4262,7 @@ impl App {
     }
 
     pub fn take_pre_draw_kitty(&mut self) -> Option<String> {
-        if self.modal.is_some() || self.trail_stage {
+        if self.modal.is_some() {
             self.clear_kitty_placements();
         }
         if self.kitty_pre_out.is_empty() {
@@ -4105,7 +4273,7 @@ impl App {
     }
 
     pub fn take_post_draw_kitty(&mut self) -> Option<String> {
-        if !self.kitty_active || self.modal.is_some() || self.trail_stage {
+        if !self.kitty_active || self.modal.is_some() {
             return None;
         }
         let mut out = String::new();
@@ -5289,6 +5457,67 @@ mod tests {
     }
 
     #[test]
+    fn my_wave_plans_once_preserves_the_playing_deck_and_reuses_the_existing_queue() {
+        let (mut app, base) = test_app("wave-personal-stable-queue");
+        app.queue = sample_tracks();
+        app.library = Library::new(app.queue.clone());
+        app.current = Some(0);
+        app.position = 41.0;
+        app.duration = 120.0;
+        app.active = true;
+        app.paused = false;
+        app.shuffle = true;
+        app.shuffle_order = vec![0, 4, 3, 1, 2];
+        app.toggle_radio();
+        assert!(app.radio_enabled);
+        assert_eq!(app.queue.len(), 5);
+        assert_eq!(app.current, Some(0));
+        assert_eq!(app.position, 41.0);
+        assert!(app.active && !app.paused);
+        assert_eq!(app.radio_recent.len(), 1);
+        let planned = app.shuffle_order.clone();
+        let roll = app.radio_roll;
+        app.prepare_radio();
+        assert_eq!(app.shuffle_order, planned);
+        assert_eq!(app.radio_roll, roll);
+        app.toggle_radio();
+        assert!(!app.radio_enabled);
+        assert_eq!(app.shuffle_order, planned);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn favorites_keys_filter_search_and_persist_without_touching_queue() {
+        let (mut app, base) = test_app("favorite-filter-restart");
+        app.library = Library::new(sample_tracks());
+        app.filtered.dirty = true;
+        app.prepare_lists();
+        let id = app.favorite_target().unwrap().id.clone();
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        app.handle_key(key(KeyCode::Char('и')));
+        assert!(app.favorites.contains(&id));
+        assert!(
+            Favorites::load(&app.paths.config_dir.join("favorites.json"))
+                .unwrap()
+                .contains(&id)
+        );
+        app.handle_key(key(KeyCode::Char('И')));
+        assert!(app.favorites_only);
+        assert_eq!(app.filtered.tracks.len(), 1);
+        app.search = "NO MATCH".into();
+        app.filtered.dirty = true;
+        app.prepare_lists();
+        assert!(app.filtered.tracks.is_empty());
+        app.search.clear();
+        app.filtered.dirty = true;
+        app.handle_key(key(KeyCode::Char('b')));
+        assert!(app.favorites.is_empty());
+        assert!(app.filtered.tracks.is_empty());
+        assert!(app.queue.is_empty() && app.current.is_none());
+        finish(&mut app, base);
+    }
+
+    #[test]
     fn random_crate_from_last_track_uses_whole_library_without_interrupting_it() {
         let (mut app, base) = test_app("whole-library-random");
         app.queue = sample_tracks();
@@ -5309,37 +5538,6 @@ mod tests {
         assert!(app.active && !app.paused);
         assert_eq!(app.queue.len(), 9);
         assert_eq!(app.compute_next(), Some(5));
-        finish(&mut app, base);
-    }
-
-    #[test]
-    fn trail_stage_is_transient_and_identical_audio_advances_bounded_history() {
-        let (mut app, base) = test_app("trail-history");
-        app.focus_mode = true;
-        app.active = true;
-        app.paused = false;
-        app.visualizer_requested = true;
-        let start = app.last_visualizer_update;
-        app.handle_key(KeyEvent::new(KeyCode::Char('T'), KeyModifiers::NONE));
-        assert!(app.trail_stage);
-        assert_eq!(app.visualizer_mode(), VisualizerMode::Trail);
-        assert_eq!(app.config.visualizer_mode, VisualizerMode::Off);
-        for i in 1..=TRAIL_ROWS + 4 {
-            app.handle_audio_event(
-                vec![0.4, 0.1],
-                None,
-                start + Duration::from_millis(i as u64 * 70),
-            );
-        }
-        assert_eq!(app.spectral_history.len(), TRAIL_ROWS);
-        let last = app.spectral_history.back().cloned();
-        app.paused = true;
-        app.handle_audio_event(vec![0.9], None, start + Duration::from_secs(10));
-        assert_eq!(app.spectral_history.back().cloned(), last);
-        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert!(app.focus_mode);
-        assert!(!app.trail_stage);
-        assert!(app.spectral_history.is_empty());
         finish(&mut app, base);
     }
 

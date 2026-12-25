@@ -241,18 +241,17 @@ pub enum VisualizerMode {
     Off,
     #[serde(alias = "mirror")]
     Bars,
+    #[serde(alias = "trail")]
     Wave,
     Symbols,
-    Trail,
 }
 
 impl VisualizerMode {
-    pub const ALL: [VisualizerMode; 5] = [
+    pub const ALL: [VisualizerMode; 4] = [
         VisualizerMode::Off,
         VisualizerMode::Bars,
         VisualizerMode::Wave,
         VisualizerMode::Symbols,
-        VisualizerMode::Trail,
     ];
 
     pub fn next(self) -> Self {
@@ -266,7 +265,6 @@ impl VisualizerMode {
             VisualizerMode::Bars => "Bars",
             VisualizerMode::Wave => "Wave",
             VisualizerMode::Symbols => "Symbols",
-            VisualizerMode::Trail => "Trail",
         }
     }
 }
@@ -1338,6 +1336,32 @@ mouse = false
     }
 
     #[test]
+    fn legacy_trail_loads_as_wave_without_resetting_settings() {
+        let dir = temp_dir("legacy-trail");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            "visualizer_mode = 'trail'\nvisualizer_fps = 43\ntheme = 'nord'\n[ keys ]\nquit = 'X'\n",
+        )
+        .unwrap();
+
+        let (config, warnings) = Config::load_or_init(&path);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(config.visualizer_mode, VisualizerMode::Wave);
+        assert_eq!(config.visualizer_fps, 43);
+        assert_eq!(config.theme, "nord");
+        assert_eq!(config.keys.quit, "X");
+        assert!(!path.with_extension("toml.bak").exists());
+        config.save(&path).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("visualizer_mode = \"wave\"")
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn serialized_config_contains_and_roundtrips_new_fields() {
         let dir = temp_dir("newfields");
         let path = dir.join("config.toml");
@@ -1431,13 +1455,12 @@ mouse = false
             columns = columns.next();
         }
         assert_eq!(columns, ColumnMode::Auto);
-        // Visualizer cycle order: off -> bars -> wave -> symbols -> trail.
+        // Visualizer cycle order: off -> bars -> wave -> symbols.
         // Starting from off, each next() lands on the following mode.
         let order = [
             VisualizerMode::Bars,
             VisualizerMode::Wave,
             VisualizerMode::Symbols,
-            VisualizerMode::Trail,
             VisualizerMode::Off,
         ];
         let mut vis = VisualizerMode::Off;
@@ -1450,7 +1473,7 @@ mouse = false
         for _ in 0..VisualizerMode::ALL.len() - 1 {
             rev = rev.next();
         }
-        assert_eq!(rev, VisualizerMode::Trail, "reverse from off is trail");
+        assert_eq!(rev, VisualizerMode::Symbols, "reverse from off is symbols");
         let mut mini = MiniMode::Auto;
         mini = mini.next();
         assert_eq!(mini, MiniMode::On);

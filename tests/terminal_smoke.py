@@ -64,11 +64,6 @@ def exercise(root, master, slave):
         read(0.25)
         os.write(master, b"f")
         expect(b"LYRICS")
-        os.write(master, b"T")
-        expect(b"SPECTRALTRAIL")
-        os.write(master, b"\x1b")
-        expect(b"LYRICS")
-        read(0.12)
         # A burst larger than the input buffer must not strand the key that follows.
         burst = b"\x1b[<35;12;10M" * 400
         written = os.write(master, burst)

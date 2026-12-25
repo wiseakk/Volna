@@ -319,12 +319,7 @@ impl Layout {
             FocusArrangement::Stacked => cover_height + 6,
         };
         let available = main.height.saturating_sub(min_upper);
-        let wanted = if mode == VisualizerMode::Trail {
-            (main.height / 2).max(preferred_strip(main.height))
-        } else {
-            preferred_strip(main.height)
-        };
-        let strip = wanted.min(available);
+        let strip = preferred_strip(main.height).min(available);
         let strip_h = if mode == VisualizerMode::Off || strip < 2 {
             0
         } else {
@@ -667,6 +662,7 @@ fn draw_header(buf: &mut Buffer, layout: &Layout, app: &mut App) {
     }
 
     let left_max = max_w.saturating_sub(if right_w > 0 { right_w + 2 } else { 0 });
+    let wave_flag = if app.radio_enabled { "  ≋ WAVE" } else { "" };
     let brand_style = style(&theme, theme.accent, bg).add_modifier(Modifier::BOLD);
     let crumb_style = style(&theme, theme.muted, bg);
     let crumb = if layout.focus {
@@ -690,7 +686,11 @@ fn draw_header(buf: &mut Buffer, layout: &Layout, app: &mut App) {
         x,
         y,
         left_max,
-        &[("≈ VOLNA", brand_style), (&crumb, crumb_style)],
+        &[
+            ("≈ VOLNA", brand_style),
+            (wave_flag, brand_style),
+            (&crumb, crumb_style),
+        ],
     );
 }
 
@@ -1132,7 +1132,17 @@ fn header_info(app: &App) -> (String, String, Option<String>, Option<String>) {
                         format_total(duration)
                     )
                 };
-                ("Tracks".to_string(), sub, None, None)
+                (
+                    if app.favorites_only {
+                        "Favorites"
+                    } else {
+                        "Tracks"
+                    }
+                    .to_owned(),
+                    sub,
+                    None,
+                    None,
+                )
             }
             View::Albums => {
                 let shown = app.filtered.albums.len();
@@ -1279,6 +1289,26 @@ fn draw_toolbar(
                 _ => {}
             }
             left_limit = left_limit.min(pill_x.saturating_sub(2));
+        }
+    }
+    if app.view == View::Tracks && app.detail.is_none() {
+        let icon = if app.favorites_only { "★" } else { "☆" };
+        let pill = format!(" {icon} {} ", format_thousands(app.favorites.len()));
+        let width = display_width(&pill) as u16;
+        let px = left_limit.saturating_sub(width);
+        let title_room = display_width(title) as u16 + 2;
+        if px >= cx.saturating_add(title_room) && px + width <= left_limit {
+            let color = if app.favorites_only {
+                theme.accent
+            } else {
+                theme.accent2
+            };
+            let rect = Rect::new(px, y, width, 1);
+            let pill_style = style(&theme, color, theme.surface_hi).add_modifier(Modifier::BOLD);
+            fill_rect(buf, rect, pill_style);
+            put(buf, px, y, width, &pill, pill_style);
+            app.hits.favorites_control = Some(rect);
+            left_limit = px.saturating_sub(1);
         }
     }
     if let Some(label) = back {
@@ -1622,6 +1652,7 @@ fn draw_track_row(
     theme: &Theme,
     cols: &TrackColLayout,
     track: &Track,
+    starred: bool,
     number: Option<&str>,
     selected: bool,
     current: bool,
@@ -1668,7 +1699,26 @@ fn draw_track_row(
     if selected || current {
         ts = ts.add_modifier(Modifier::BOLD);
     }
-    put(buf, cols.title_x, y, cols.title_w, &track.title, ts);
+    let marked = starred && cols.title_w >= 4;
+    if marked {
+        put(
+            buf,
+            cols.title_x,
+            y,
+            1,
+            "★",
+            style(theme, theme.accent2, bg),
+        );
+    }
+    let indent = if marked { 2 } else { 0 };
+    put(
+        buf,
+        cols.title_x + indent,
+        y,
+        cols.title_w.saturating_sub(indent),
+        &track.title,
+        ts,
+    );
     let muted = style(theme, theme.muted, bg);
     if let (Some((sx, sw)), Some(text)) = (cols.second, second) {
         put(buf, sx, y, sw, text, muted);
@@ -1997,6 +2047,7 @@ fn draw_track_list(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App
             &theme,
             &cols,
             track,
+            app_ref.favorites.contains(&track.id),
             is_album_detail.then_some(number_label.as_str()),
             selected_row,
             current,
@@ -2831,6 +2882,7 @@ fn draw_queue(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App) {
             &theme,
             &cols,
             track,
+            app.favorites.contains(&track.id),
             Some(number.as_str()),
             selected_row,
             is_current,
@@ -3259,40 +3311,11 @@ fn palette_colors(app: &App) -> ((u8, u8, u8), (u8, u8, u8)) {
 }
 
 fn draw_focus(buf: &mut Buffer, layout: &Layout, app: &mut App) {
-    if app.trail_stage {
-        let main = layout.main;
-        let theme = app.theme;
-        fill_rect(buf, main, style(&theme, theme.text, theme.surface));
-        put(
-            buf,
-            main.x + 1,
-            main.y,
-            main.width.saturating_sub(2),
-            "SPECTRAL TRAIL   ∙   45 Hz → 16 kHz",
-            style(&theme, theme.accent, theme.surface),
-        );
-        put_right(
-            buf,
-            main.x + 1,
-            main.y,
-            main.width.saturating_sub(2),
-            "T / Esc to exit",
-            style(&theme, theme.text, theme.surface),
-        );
-        let scope = Rect::new(
-            main.x,
-            main.y + 1,
-            main.width,
-            main.height.saturating_sub(1),
-        );
-        draw_visualizer(buf, scope, app);
-        return;
-    }
     draw_focus_background(buf, layout.main, app);
     if let Some(cover) = layout.cover {
         draw_focus_cover(buf, cover, app);
     }
-    let regions = layout.focus_regions(app.visualizer_mode());
+    let regions = layout.focus_regions(app.config.visualizer_mode);
     draw_focus_metadata(buf, regions.metadata, app, app.active_track());
     app.hits.focus_lyrics = draw_focus_lyrics(buf, regions.lyrics, app);
     if let Some(vis) = regions.visualizer {
@@ -3610,7 +3633,7 @@ fn draw_wave(buf: &mut Buffer, area: Rect, bands: &[f32], color_at: impl Fn(usiz
 }
 
 fn draw_visualizer(buf: &mut Buffer, area: Rect, app: &App) {
-    if app.visualizer_mode() == VisualizerMode::Off || area.width < 2 || area.height == 0 {
+    if app.config.visualizer_mode == VisualizerMode::Off || area.width < 2 || area.height == 0 {
         return;
     }
     let clipped = area.intersection(buf.area);
@@ -3629,11 +3652,8 @@ fn draw_visualizer(buf: &mut Buffer, area: Rect, app: &App) {
         let c = lerp_rgb(a, b, t);
         Color::Rgb(c.0, c.1, c.2)
     };
-    match app.visualizer_mode() {
+    match app.config.visualizer_mode {
         VisualizerMode::Off => {}
-        VisualizerMode::Trail => {
-            crate::spectral_trail::draw_trail(buf, clipped, &app.theme, &app.spectral_history);
-        }
         VisualizerMode::Bars => {
             let bands = crate::visualizer::resample_bands(&app.visualizer_bands, width);
             for col in 0..width {
@@ -4260,7 +4280,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("s", "Toggle shuffle"),
             ("r", "Cycle repeat: off → all → one"),
             ("f", "Toggle Focus Mode (fullscreen player + lyrics)"),
-            ("v", "Cycle visualizer: off → bars → wave → symbols → trail"),
+            ("v", "Cycle visualizer: off → bars → wave → symbols"),
             ("[ / ]", "Show or hide sidebar / Now Playing panel"),
             ("M", "Cycle mini mode: auto → on → off"),
         ],
@@ -4277,6 +4297,10 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("Esc", "Clear search / close detail / exit Focus Mode"),
             ("Ctrl+U", "Clear search while typing"),
             ("a", "Add selected track / album / artist to queue"),
+            (
+                "b / B",
+                "Star selected or playing track / show favorite tracks",
+            ),
             ("A", "Add everything visible in the current list"),
             (
                 "R",
@@ -4397,14 +4421,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "Columns",
                 "Auto, Title/Artist/Album, Title/Artist, Title/Album, Title only",
             ),
-            (
-                "Visualizer",
-                "Off, Bars, Wave, Symbols, Trail + visualizer FPS",
-            ),
-            (
-                "T in Focus",
-                "Full-screen live Spectral Trail; T or Esc returns",
-            ),
+            ("Visualizer", "Off, Bars, Wave, Symbols + visualizer FPS"),
             (
                 "FPS / Density / Mini",
                 "Animation FPS, Comfortable/Compact rows, Mini Mode auto/on/off",

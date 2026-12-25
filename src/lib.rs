@@ -6,6 +6,7 @@
 pub mod app;
 pub mod config;
 pub mod cover;
+pub mod favorites;
 pub mod library;
 pub mod lyrics;
 pub mod mix;
@@ -13,7 +14,7 @@ pub mod model;
 pub mod mpris;
 pub mod online;
 pub mod player;
-pub mod spectral_trail;
+pub mod radio;
 pub mod terminal;
 pub mod ui;
 pub mod util;
