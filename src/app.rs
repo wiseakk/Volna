@@ -7,7 +7,7 @@ use crate::cover::{
 };
 use crate::library::{Library, ScanEvent, load_cached_tracks, spawn_scan};
 use crate::lyrics::{LyricLoad, Lyrics, LyricsEvent};
-use crate::mix::{MixEntry, known_recording, make_mix};
+use crate::mix::{MixEntry, known_recording, make_mix, make_random_mix};
 use crate::model::{Track, TrackSource};
 use crate::player::{DefaultResolver, FadeDirection, MediaResolver, Player, PlayerEvent};
 use crate::terminal::CellSize;
@@ -17,13 +17,14 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::layout::{Position, Rect};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const KITTY_IMAGE_ID: u32 = 7331;
+const TRAIL_ROWS: usize = 96;
 
 /// Alias a ЙЦУКЕН command to the US key at the same physical position.
 /// Text fields keep the original codepoint; this is for commands only.
@@ -173,7 +174,8 @@ pub enum Modal {
         input: String,
     },
     CrateMix {
-        seed_id: String,
+        seed_id: Option<String>,
+        entropy: u64,
         seed_title: String,
         seed_artist: String,
         entries: Vec<MixEntry>,
@@ -561,11 +563,14 @@ pub struct App {
     pub rng_state: u64,
     pub redraw_requested: bool,
     pub focus_mode: bool,
+    pub trail_stage: bool,
     pub lyrics: LyricsState,
     lyric_seek_anchor: Option<f64>,
     pub lyrics_track_id: Option<String>,
     pub lyrics_attempted_id: Option<String>,
     pub visualizer_bands: Vec<f32>,
+    pub spectral_history: VecDeque<Vec<f32>>,
+    crate_rng: u64,
     pub visualizer_symbol_phase: u64,
     pub visualizer_handle: Option<VisualizerHandle>,
     visualizer_requested: bool,
@@ -696,11 +701,17 @@ impl App {
             rng_state: seed_rng(),
             redraw_requested: false,
             focus_mode: false,
+            trail_stage: false,
             lyrics: LyricsState::Idle,
             lyric_seek_anchor: None,
             lyrics_track_id: None,
             lyrics_attempted_id: None,
             visualizer_bands: Vec::new(),
+            spectral_history: VecDeque::new(),
+            crate_rng: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64)
+                ^ u64::from(std::process::id()),
             visualizer_symbol_phase: 0,
             visualizer_handle: None,
             visualizer_requested: false,
@@ -1052,7 +1063,11 @@ impl App {
             return;
         }
         if self.focus_mode && key.code == KeyCode::Esc {
-            self.toggle_focus_mode();
+            if self.trail_stage {
+                self.toggle_trail_stage();
+            } else {
+                self.toggle_focus_mode();
+            }
             return;
         }
         // Exact user-configured bindings, including literal Cyrillic, win.
@@ -1090,15 +1105,22 @@ impl App {
             self.perform_action(action);
             return;
         }
-        if command.code == KeyCode::Char('R') && !ctrl && !alt {
+        if command.code == KeyCode::Char('R') && !ctrl {
             if key.kind != KeyEventKind::Repeat {
-                self.open_crate_mix();
+                if alt {
+                    self.open_crate_mix();
+                } else {
+                    self.open_random_crate_mix();
+                }
             }
             return;
         }
         if self.focus_mode {
             match command.code {
                 KeyCode::F(1) => self.open_help(),
+                KeyCode::Char('T') if !ctrl && !alt && key.kind != KeyEventKind::Repeat => {
+                    self.toggle_trail_stage();
+                }
                 KeyCode::Right if !ctrl && !alt => self.seek_relative(5.0),
                 KeyCode::Left if !ctrl && !alt => self.seek_relative(-5.0),
                 KeyCode::Char('.') if !ctrl && !alt => self.seek_relative(1.0),
@@ -1255,6 +1277,7 @@ impl App {
             },
             Modal::CrateMix {
                 seed_id,
+                entropy,
                 entries,
                 spin,
                 ..
@@ -1264,18 +1287,22 @@ impl App {
                     self.invalidate_hits();
                 }
                 KeyCode::Tab if key.kind != KeyEventKind::Repeat => {
-                    let seed = self
-                        .library
-                        .tracks
-                        .iter()
-                        .chain(self.queue.iter())
-                        .find(|track| track.id == seed_id)
-                        .cloned();
-                    if let Some(seed) = seed {
-                        self.show_crate_mix(&seed, spin.wrapping_add(1));
+                    if let Some(seed_id) = seed_id {
+                        let seed = self
+                            .library
+                            .tracks
+                            .iter()
+                            .chain(self.queue.iter())
+                            .find(|track| track.id == seed_id)
+                            .cloned();
+                        if let Some(seed) = seed {
+                            self.show_crate_mix(&seed, spin.wrapping_add(1));
+                        } else {
+                            self.modal = None;
+                            self.toast_info("Crate Mix: seed no longer in the library");
+                        }
                     } else {
-                        self.modal = None;
-                        self.toast_info("Crate Mix: seed no longer in the library");
+                        self.show_random_crate_mix(entropy, spin.wrapping_add(1));
                     }
                 }
                 KeyCode::Up => self.scroll_crate_mix(-1),
@@ -1285,7 +1312,7 @@ impl App {
                 KeyCode::Home => self.scroll_crate_mix(isize::MIN),
                 KeyCode::End => self.scroll_crate_mix(isize::MAX),
                 KeyCode::Enter if key.kind != KeyEventKind::Repeat => {
-                    self.accept_crate_mix(&entries);
+                    self.accept_crate_mix(&entries, seed_id.is_none());
                 }
                 _ => {}
             },
@@ -1341,6 +1368,33 @@ impl App {
         self.show_crate_mix(&seed, 0);
     }
 
+    fn open_random_crate_mix(&mut self) {
+        self.crate_rng = self.crate_rng.wrapping_add(0x9e3779b97f4a7c15);
+        self.show_random_crate_mix(self.crate_rng, 0);
+    }
+
+    fn show_random_crate_mix(&mut self, entropy: u64, spin: u32) {
+        let excluded = self
+            .active_track()
+            .map(std::slice::from_ref)
+            .unwrap_or_default();
+        let entries = make_random_mix(
+            &self.library.tracks,
+            excluded,
+            entropy.wrapping_add(u64::from(spin).wrapping_mul(0xbf58476d1ce4e5b9)),
+        );
+        self.invalidate_hits();
+        self.modal = Some(Modal::CrateMix {
+            seed_id: None,
+            entropy,
+            seed_title: String::new(),
+            seed_artist: String::new(),
+            entries,
+            spin,
+            scroll: 0,
+        });
+    }
+
     fn mix_play_order(&self) -> Vec<usize> {
         if self.shuffle && self.shuffle_order.len() == self.queue.len() {
             let mut seen = HashSet::new();
@@ -1371,7 +1425,8 @@ impl App {
         let entries = make_mix(seed, &self.library.tracks, &history, spin);
         self.invalidate_hits();
         self.modal = Some(Modal::CrateMix {
-            seed_id: seed.id.clone(),
+            seed_id: Some(seed.id.clone()),
+            entropy: 0,
             seed_title: seed.title.clone(),
             seed_artist: seed.artist.clone(),
             entries,
@@ -1380,7 +1435,7 @@ impl App {
         });
     }
 
-    fn accept_crate_mix(&mut self, entries: &[MixEntry]) {
+    fn accept_crate_mix(&mut self, entries: &[MixEntry], allow_replay: bool) {
         // Never interrupt an audible overlap or an unfinished startup restore.
         if self
             .incoming_deck
@@ -1396,14 +1451,17 @@ impl App {
         }
         let order = self.mix_play_order();
         let played = self.mix_played_count(&order);
-        let old_ids: HashSet<_> = order[..played]
-            .iter()
-            .map(|&index| self.queue[index].id.as_str())
-            .collect();
-        let old_recordings: HashSet<_> = order[..played]
-            .iter()
-            .filter_map(|&index| known_recording(&self.queue[index]))
-            .collect();
+        let exclusion: Vec<&Track> = if allow_replay {
+            self.active_track().into_iter().collect()
+        } else {
+            order[..played]
+                .iter()
+                .map(|&index| &self.queue[index])
+                .collect()
+        };
+        let old_ids: HashSet<_> = exclusion.iter().map(|track| track.id.as_str()).collect();
+        let old_recordings: HashSet<_> =
+            exclusion.into_iter().filter_map(known_recording).collect();
         let mut next_ids = HashMap::new();
         let mut next_recordings = HashMap::new();
         for &index in &order[played..] {
@@ -2364,7 +2422,26 @@ impl App {
         self.toast_info(format!("Columns: {}", self.config.columns.label()));
     }
 
+    pub(crate) fn visualizer_mode(&self) -> VisualizerMode {
+        if self.focus_mode && self.trail_stage {
+            VisualizerMode::Trail
+        } else {
+            self.config.visualizer_mode
+        }
+    }
+
+    fn toggle_trail_stage(&mut self) {
+        self.trail_stage = !self.trail_stage;
+        self.invalidate_hits();
+        self.redraw_requested = true;
+        if !self.trail_stage && self.config.visualizer_mode != VisualizerMode::Trail {
+            self.spectral_history.clear();
+        }
+    }
+
     fn cycle_visualizer(&mut self, step: i32) {
+        self.trail_stage = false;
+        self.spectral_history.clear();
         let mode = self.config.visualizer_mode;
         self.config.visualizer_mode = if step >= 0 {
             mode.next()
@@ -2462,6 +2539,10 @@ impl App {
     pub fn toggle_focus_mode(&mut self) {
         self.invalidate_hits();
         self.focus_mode = !self.focus_mode;
+        if !self.focus_mode {
+            self.trail_stage = false;
+            self.spectral_history.clear();
+        }
         if self.config.theme == "from_cover" {
             // Entering adopts the cover palette (or the preset when there is
             // none); leaving restores the normal theme.
@@ -3695,10 +3776,12 @@ impl App {
         self.prepare_lists();
         let layout = crate::ui::compute_layout_with(area, self.layout_options());
         let visible = layout.focus
-            && layout
-                .focus_regions(self.config.visualizer_mode)
-                .visualizer
-                .is_some();
+            && !layout.too_small
+            && (self.trail_stage
+                || layout
+                    .focus_regions(self.visualizer_mode())
+                    .visualizer
+                    .is_some());
         self.sync_visualizer_process(visible && self.is_playing());
         self.sync_lyrics();
 
@@ -3960,11 +4043,15 @@ impl App {
         if !self.visualizer_requested
             || !self.focus_mode
             || !self.is_playing()
-            || self.config.visualizer_mode == VisualizerMode::Off
+            || self.visualizer_mode() == VisualizerMode::Off
         {
             return;
         }
-        let fps = self.config.visualizer_fps.clamp(8, 60);
+        let trail = self.visualizer_mode() == VisualizerMode::Trail;
+        let fps = self
+            .config
+            .visualizer_fps
+            .clamp(8, if trail { 18 } else { 60 });
         let interval = Duration::from_micros(1_000_000 / u64::from(fps));
         if now.duration_since(self.last_visualizer_update) < interval {
             return;
@@ -3976,7 +4063,21 @@ impl App {
         let symbols_animated = self.config.visualizer_mode == VisualizerMode::Symbols
             && phase != self.visualizer_symbol_phase
             && bands.iter().any(|b| *b > 0.01);
-        if self.visualizer_bands == bands && !symbols_animated {
+        let trail_moving = trail
+            && (bands.iter().any(|b| *b > 0.02)
+                || self
+                    .spectral_history
+                    .iter()
+                    .any(|row| row.iter().any(|b| *b > 0.02)));
+        if trail_moving {
+            if self.spectral_history.len() == TRAIL_ROWS {
+                self.spectral_history.pop_front();
+            }
+            self.spectral_history.push_back(bands.clone());
+        } else if trail {
+            self.spectral_history.clear();
+        }
+        if self.visualizer_bands == bands && !symbols_animated && !trail_moving {
             return;
         }
         self.visualizer_symbol_phase = phase;
@@ -3993,7 +4094,7 @@ impl App {
     }
 
     pub fn take_pre_draw_kitty(&mut self) -> Option<String> {
-        if self.modal.is_some() {
+        if self.modal.is_some() || self.trail_stage {
             self.clear_kitty_placements();
         }
         if self.kitty_pre_out.is_empty() {
@@ -4004,7 +4105,7 @@ impl App {
     }
 
     pub fn take_post_draw_kitty(&mut self) -> Option<String> {
-        if !self.kitty_active || self.modal.is_some() {
+        if !self.kitty_active || self.modal.is_some() || self.trail_stage {
             return None;
         }
         let mut out = String::new();
@@ -5188,6 +5289,61 @@ mod tests {
     }
 
     #[test]
+    fn random_crate_from_last_track_uses_whole_library_without_interrupting_it() {
+        let (mut app, base) = test_app("whole-library-random");
+        app.queue = sample_tracks();
+        app.library = Library::new(app.queue.clone());
+        app.current = Some(4);
+        app.position = 19.5;
+        app.focus_mode = true;
+        app.active = true;
+        app.paused = false;
+        app.handle_key(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::NONE));
+        assert!(
+            matches!(&app.modal, Some(Modal::CrateMix {seed_id: None, entries, ..})
+            if entries.len() == 4 && entries.iter().all(|e| e.reason == "Random draw"))
+        );
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.current, Some(4));
+        assert_eq!(app.position, 19.5);
+        assert!(app.active && !app.paused);
+        assert_eq!(app.queue.len(), 9);
+        assert_eq!(app.compute_next(), Some(5));
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn trail_stage_is_transient_and_identical_audio_advances_bounded_history() {
+        let (mut app, base) = test_app("trail-history");
+        app.focus_mode = true;
+        app.active = true;
+        app.paused = false;
+        app.visualizer_requested = true;
+        let start = app.last_visualizer_update;
+        app.handle_key(KeyEvent::new(KeyCode::Char('T'), KeyModifiers::NONE));
+        assert!(app.trail_stage);
+        assert_eq!(app.visualizer_mode(), VisualizerMode::Trail);
+        assert_eq!(app.config.visualizer_mode, VisualizerMode::Off);
+        for i in 1..=TRAIL_ROWS + 4 {
+            app.handle_audio_event(
+                vec![0.4, 0.1],
+                None,
+                start + Duration::from_millis(i as u64 * 70),
+            );
+        }
+        assert_eq!(app.spectral_history.len(), TRAIL_ROWS);
+        let last = app.spectral_history.back().cloned();
+        app.paused = true;
+        app.handle_audio_event(vec![0.9], None, start + Duration::from_secs(10));
+        assert_eq!(app.spectral_history.back().cloned(), last);
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.focus_mode);
+        assert!(!app.trail_stage);
+        assert!(app.spectral_history.is_empty());
+        finish(&mut app, base);
+    }
+
+    #[test]
     fn crate_mix_preview_cancel_and_accept_preserve_playback() {
         let (mut app, base) = test_app("crate-mix-append");
         app.library = Library::new(sample_tracks());
@@ -5205,7 +5361,7 @@ mod tests {
         app.handle_key(key(KeyCode::Char('К')));
         assert!(
             matches!(&app.modal, Some(Modal::CrateMix {seed_id, entries, ..})
-            if seed_id == &app.queue[0].id && entries.len() == 4)
+            if seed_id.is_none() && entries.len() == 4)
         );
         app.handle_key(key(KeyCode::Tab));
         assert!(matches!(&app.modal, Some(Modal::CrateMix { spin: 1, .. })));
@@ -5236,7 +5392,7 @@ mod tests {
         };
         let expected: Vec<_> = entries.iter().map(|entry| entry.track_id.clone()).collect();
         let entries = entries.clone();
-        app.accept_crate_mix(&entries);
+        app.accept_crate_mix(&entries, false);
         let queued: Vec<_> = app
             .shuffle_order
             .iter()
@@ -5271,7 +5427,7 @@ mod tests {
             .queue
             .iter()
             .position(|track| track.id == entries[0].track_id);
-        app.accept_crate_mix(&entries);
+        app.accept_crate_mix(&entries, false);
 
         assert_eq!(app.queue, old_queue);
         assert_eq!(&app.shuffle_order[..2], &[3, 2]);

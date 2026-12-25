@@ -13,6 +13,7 @@ pub mod model;
 pub mod mpris;
 pub mod online;
 pub mod player;
+pub mod spectral_trail;
 pub mod terminal;
 pub mod ui;
 pub mod util;

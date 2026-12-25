@@ -55,18 +55,18 @@ def exercise(root: Path):
                                    stderr=slave, env=env, preexec_fn=controlling_terminal)
         expect(b"Anchor Track")
         os.write(master, "К".encode())
-        expect(b"CRATE MIX")
+        expect(b"WHOLE LIBRARY")
         os.write(master, b"\x1b")
         expect(b"Anchor Track")
         os.write(master, b"R")
         expect(b"CRATE MIX")
         os.write(master, b"\r")
-        expect(b"queued 5")
+        expect(b"queued 6")
         os.write(master, b"q")
         assert process.wait(timeout=6) == 0
         state = json.loads((settings / "state.json").read_text())
-        assert len(state["queue"]) == 5, state
-        assert all(not path.endswith("/00.flac") for path in state["queue"]), state
+        assert len(state["queue"]) == 6, state
+        assert any(path.endswith("/00.flac") for path in state["queue"]), state
         assert state["position"] == 0.0, state
         assert wire.count(BEGIN) >= wire.count(END) > 0
     finally:

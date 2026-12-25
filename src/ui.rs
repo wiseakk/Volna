@@ -319,7 +319,12 @@ impl Layout {
             FocusArrangement::Stacked => cover_height + 6,
         };
         let available = main.height.saturating_sub(min_upper);
-        let strip = preferred_strip(main.height).min(available);
+        let wanted = if mode == VisualizerMode::Trail {
+            (main.height / 2).max(preferred_strip(main.height))
+        } else {
+            preferred_strip(main.height)
+        };
+        let strip = wanted.min(available);
         let strip_h = if mode == VisualizerMode::Off || strip < 2 {
             0
         } else {
@@ -3254,11 +3259,40 @@ fn palette_colors(app: &App) -> ((u8, u8, u8), (u8, u8, u8)) {
 }
 
 fn draw_focus(buf: &mut Buffer, layout: &Layout, app: &mut App) {
+    if app.trail_stage {
+        let main = layout.main;
+        let theme = app.theme;
+        fill_rect(buf, main, style(&theme, theme.text, theme.surface));
+        put(
+            buf,
+            main.x + 1,
+            main.y,
+            main.width.saturating_sub(2),
+            "SPECTRAL TRAIL   ∙   45 Hz → 16 kHz",
+            style(&theme, theme.accent, theme.surface),
+        );
+        put_right(
+            buf,
+            main.x + 1,
+            main.y,
+            main.width.saturating_sub(2),
+            "T / Esc to exit",
+            style(&theme, theme.text, theme.surface),
+        );
+        let scope = Rect::new(
+            main.x,
+            main.y + 1,
+            main.width,
+            main.height.saturating_sub(1),
+        );
+        draw_visualizer(buf, scope, app);
+        return;
+    }
     draw_focus_background(buf, layout.main, app);
     if let Some(cover) = layout.cover {
         draw_focus_cover(buf, cover, app);
     }
-    let regions = layout.focus_regions(app.config.visualizer_mode);
+    let regions = layout.focus_regions(app.visualizer_mode());
     draw_focus_metadata(buf, regions.metadata, app, app.active_track());
     app.hits.focus_lyrics = draw_focus_lyrics(buf, regions.lyrics, app);
     if let Some(vis) = regions.visualizer {
@@ -3576,7 +3610,7 @@ fn draw_wave(buf: &mut Buffer, area: Rect, bands: &[f32], color_at: impl Fn(usiz
 }
 
 fn draw_visualizer(buf: &mut Buffer, area: Rect, app: &App) {
-    if app.config.visualizer_mode == VisualizerMode::Off || area.width < 2 || area.height == 0 {
+    if app.visualizer_mode() == VisualizerMode::Off || area.width < 2 || area.height == 0 {
         return;
     }
     let clipped = area.intersection(buf.area);
@@ -3595,8 +3629,11 @@ fn draw_visualizer(buf: &mut Buffer, area: Rect, app: &App) {
         let c = lerp_rgb(a, b, t);
         Color::Rgb(c.0, c.1, c.2)
     };
-    match app.config.visualizer_mode {
+    match app.visualizer_mode() {
         VisualizerMode::Off => {}
+        VisualizerMode::Trail => {
+            crate::spectral_trail::draw_trail(buf, clipped, &app.theme, &app.spectral_history);
+        }
         VisualizerMode::Bars => {
             let bands = crate::visualizer::resample_bands(&app.visualizer_bands, width);
             for col in 0..width {
@@ -4223,7 +4260,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("s", "Toggle shuffle"),
             ("r", "Cycle repeat: off → all → one"),
             ("f", "Toggle Focus Mode (fullscreen player + lyrics)"),
-            ("v", "Cycle visualizer: off → bars → wave → symbols"),
+            ("v", "Cycle visualizer: off → bars → wave → symbols → trail"),
             ("[ / ]", "Show or hide sidebar / Now Playing panel"),
             ("M", "Cycle mini mode: auto → on → off"),
         ],
@@ -4360,7 +4397,14 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "Columns",
                 "Auto, Title/Artist/Album, Title/Artist, Title/Album, Title only",
             ),
-            ("Visualizer", "Off, Bars, Wave, Symbols + visualizer FPS"),
+            (
+                "Visualizer",
+                "Off, Bars, Wave, Symbols, Trail + visualizer FPS",
+            ),
+            (
+                "T in Focus",
+                "Full-screen live Spectral Trail; T or Esc returns",
+            ),
             (
                 "FPS / Density / Mini",
                 "Animation FPS, Comfortable/Compact rows, Mini Mode auto/on/off",
@@ -4709,6 +4753,7 @@ fn draw_add_folder(buf: &mut Buffer, area: Rect, app: &mut App, input: &str) -> 
 /// an audio level; the source, reasons and confirmation keys survive resizing.
 fn draw_crate_mix(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Option<Position> {
     let Modal::CrateMix {
+        seed_id,
         seed_title,
         seed_artist,
         entries,
@@ -4789,7 +4834,11 @@ fn draw_crate_mix(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) ->
         );
     }
 
-    let seed_line = format!("{seed_title}  /  {seed_artist}");
+    let seed_line = if seed_id.is_some() {
+        format!("{seed_title}  /  {seed_artist}")
+    } else {
+        "WHOLE LIBRARY  /  RANDOM DRAW".to_owned()
+    };
     put(buf, x, top + 3, 5, "FROM", st(theme.muted, body));
     put(
         buf,
@@ -4841,7 +4890,12 @@ fn draw_crate_mix(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) ->
     }
 
     if entries.is_empty() {
-        put(buf, x, row_top, w, "No cuts after current.", text);
+        let empty = if seed_id.is_none() {
+            "No other local tracks found."
+        } else {
+            "No cuts after current."
+        };
+        put(buf, x, row_top, w, empty, text);
         put(
             buf,
             x,
@@ -4975,7 +5029,8 @@ mod tests {
 
     fn crate_mix_fixture(count: usize, scroll: usize) -> Modal {
         Modal::CrateMix {
-            seed_id: "seed".into(),
+            seed_id: Some("seed".into()),
+            entropy: 0,
             seed_title: "Northern Dial".into(),
             seed_artist: "Quiet Signal".into(),
             entries: (1..=count)

@@ -243,14 +243,16 @@ pub enum VisualizerMode {
     Bars,
     Wave,
     Symbols,
+    Trail,
 }
 
 impl VisualizerMode {
-    pub const ALL: [VisualizerMode; 4] = [
+    pub const ALL: [VisualizerMode; 5] = [
         VisualizerMode::Off,
         VisualizerMode::Bars,
         VisualizerMode::Wave,
         VisualizerMode::Symbols,
+        VisualizerMode::Trail,
     ];
 
     pub fn next(self) -> Self {
@@ -264,6 +266,7 @@ impl VisualizerMode {
             VisualizerMode::Bars => "Bars",
             VisualizerMode::Wave => "Wave",
             VisualizerMode::Symbols => "Symbols",
+            VisualizerMode::Trail => "Trail",
         }
     }
 }
@@ -1428,12 +1431,13 @@ mouse = false
             columns = columns.next();
         }
         assert_eq!(columns, ColumnMode::Auto);
-        // Visualizer cycle order: off -> bars -> wave -> symbols.
+        // Visualizer cycle order: off -> bars -> wave -> symbols -> trail.
         // Starting from off, each next() lands on the following mode.
         let order = [
             VisualizerMode::Bars,
             VisualizerMode::Wave,
             VisualizerMode::Symbols,
+            VisualizerMode::Trail,
             VisualizerMode::Off,
         ];
         let mut vis = VisualizerMode::Off;
@@ -1446,7 +1450,7 @@ mouse = false
         for _ in 0..VisualizerMode::ALL.len() - 1 {
             rev = rev.next();
         }
-        assert_eq!(rev, VisualizerMode::Symbols, "reverse from off is symbols");
+        assert_eq!(rev, VisualizerMode::Trail, "reverse from off is trail");
         let mut mini = MiniMode::Auto;
         mini = mini.next();
         assert_eq!(mini, MiniMode::On);

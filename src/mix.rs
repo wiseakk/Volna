@@ -103,7 +103,12 @@ fn tie_break(seed: u64, bytes: &[u8]) -> u64 {
     let folded = bytes
         .iter()
         .fold(seed, |h, &b| (h ^ u64::from(b)).wrapping_mul(1099511628211));
-    let x = (folded ^ (folded >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    mix_word(folded)
+}
+
+// SplitMix64 output permutation. Used for playlist randomness, not security.
+fn mix_word(word: u64) -> u64 {
+    let x = (word ^ (word >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     let x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
     x ^ (x >> 31)
 }
@@ -215,6 +220,73 @@ pub fn make_mix(seed: &Track, tracks: &[Track], queue: &[Track], spin: u32) -> V
     result
 }
 
+fn uniform_index(state: &mut u64, span: usize) -> usize {
+    let bound = span as u64;
+    let threshold = bound.wrapping_neg() % bound;
+    loop {
+        *state = state.wrapping_add(0x9e3779b97f4a7c15);
+        let sample = mix_word(*state);
+        // Reject the short tail in the generator's range to avoid modulo bias.
+        if sample >= threshold {
+            return (sample % bound) as usize;
+        }
+    }
+}
+
+/// Draw a random pack without a reference track. Sample uniformly without
+/// replacement from the local library, after exclusions and recording dedup.
+/// A caller-provided entropy value makes draws reproducible for tests. Album,
+/// artist frequency, release year, play history and metadata never weight the
+/// draw; artist/title are only used to collapse known duplicate recordings.
+pub fn make_random_mix(tracks: &[Track], excluded: &[Track], mut entropy: u64) -> Vec<MixEntry> {
+    let mut ids: HashSet<_> = excluded.iter().map(|track| track.id.as_str()).collect();
+    let mut paths: HashSet<_> = excluded.iter().filter_map(Track::local_path).collect();
+    let mut recordings: HashSet<_> = excluded.iter().filter_map(known_recording).collect();
+
+    // Canonical representative per recording, independent of scan order and
+    // the draw. Two encodes must not give a song two chances in the pool.
+    let mut candidates: Vec<_> = tracks
+        .iter()
+        .filter_map(|track| track.local_path().map(|path| (track, path)))
+        .collect();
+    candidates.sort_unstable_by(|(a, ap), (b, bp)| {
+        a.id.cmp(&b.id)
+            .then_with(|| ap.cmp(bp))
+            .then_with(|| a.artist.cmp(&b.artist))
+            .then_with(|| a.title.cmp(&b.title))
+    });
+    candidates.retain(|(track, path)| {
+        if ids.contains(track.id.as_str()) || paths.contains(path) {
+            return false;
+        }
+        let key = known_recording(track);
+        if key.is_some_and(|key| !recordings.insert(key)) {
+            return false;
+        }
+        ids.insert(track.id.as_str());
+        paths.insert(*path);
+        true
+    });
+
+    // A partial Fisher–Yates shuffle chooses each next eligible recording
+    // with equal probability. No sorting/filtering by taste after it.
+    let count = candidates.len().min(LIMIT);
+    for i in 0..count {
+        let j = i + uniform_index(&mut entropy, candidates.len() - i);
+        candidates.swap(i, j);
+    }
+    candidates
+        .into_iter()
+        .take(count)
+        .map(|(track, _)| MixEntry {
+            track_id: track.id.clone(),
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            reason: "Random draw",
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +314,104 @@ mod tests {
             bitrate: None,
             format: "FLAC".into(),
         }
+    }
+
+    #[test]
+    fn random_pack_without_seed_draws_twelve_under_any_library_order() {
+        let mut pool: Vec<_> = (0..64)
+            .map(|n| {
+                local(
+                    &format!("id{n}"),
+                    "One artist",
+                    &format!("song{n}"),
+                    "one",
+                    None,
+                )
+            })
+            .collect();
+        let initial = make_random_mix(&pool, &[], 23);
+        assert_eq!(initial.len(), 12);
+        assert!(initial.iter().all(|e| e.reason == "Random draw"));
+        let ids = |entries: &[MixEntry]| {
+            entries
+                .iter()
+                .map(|e| e.track_id.clone())
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(ids(&initial).len(), 12);
+        assert_ne!(ids(&initial), ids(&make_random_mix(&pool, &[], 24)));
+        pool.rotate_right(11);
+        pool.reverse();
+        assert_eq!(initial, make_random_mix(&pool, &[], 23));
+    }
+
+    #[test]
+    fn random_pack_ignores_album_era_track_length_and_artist_frequency() {
+        let pool: Vec<_> = (0..30)
+            .map(|n| {
+                local(
+                    &format!("id{n}"),
+                    "Anchor",
+                    &format!("song{n}"),
+                    "A",
+                    Some(1990),
+                )
+            })
+            .collect();
+        let initial = make_random_mix(&pool, &[], 51);
+        assert_eq!(initial.len(), 12);
+        let mut new_tags = pool;
+        for (i, t) in new_tags.iter_mut().enumerate() {
+            t.album = format!("unrelated{i}");
+            t.year = Some(1980 + i as u32);
+            t.artist = format!("artist{i}");
+            t.duration = if i % 2 == 0 { 0.0 } else { 205.5 };
+        }
+        let order =
+            |entries: Vec<MixEntry>| entries.into_iter().map(|e| e.track_id).collect::<Vec<_>>();
+        assert_eq!(order(initial), order(make_random_mix(&new_tags, &[], 51)));
+    }
+
+    #[test]
+    fn random_pack_excludes_remote_id_and_known_alternate_encodes() {
+        let queued = local("ex", "Жар", "Угол", "Q", None);
+        let mut remote = local("remote", "R", "Тест", "Z", None);
+        remote.source = TrackSource::Remote {
+            service: "test".into(),
+            id: "remote".into(),
+            url: None,
+        };
+        let pool = vec![
+            queued.clone(),
+            remote.clone(),
+            local("queue-copy", "жар", "УГОЛ!", "S", None),
+            local("known-1", "Луна", "Ветер", "A", None),
+            local("known-2", "луна", "Ветер!", "B", None),
+            local("cover", "Гость", "Ветер", "X", None),
+            local("missing-1", UNKNOWN_ARTIST, "Track 01", "", None),
+            local("missing-2", UNKNOWN_ARTIST, "Track 01", "", None),
+        ];
+        for entropy in [0, 1, 7, 919] {
+            let entries = make_random_mix(&pool, std::slice::from_ref(&queued), entropy);
+            let actual: HashSet<_> = entries.iter().map(|r| r.track_id.as_str()).collect();
+            assert_eq!(
+                actual,
+                HashSet::from(["known-1", "cover", "missing-1", "missing-2"])
+            );
+        }
+        assert!(make_random_mix(&[queued.clone(), remote], &[queued], 11).is_empty());
+    }
+
+    #[test]
+    fn random_pack_does_not_duplicate_a_path_with_missing_tags() {
+        let a = local("one", "", "", "", None);
+        let mut alias = a.clone();
+        alias.id = "different-id".into();
+        assert_eq!(
+            make_random_mix(&[a.clone(), alias.clone()], &[], 77).len(),
+            1
+        );
+        assert!(make_random_mix(&[alias], &[a], 77).is_empty());
     }
 
     #[test]
