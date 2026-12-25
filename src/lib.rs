@@ -8,6 +8,7 @@ pub mod config;
 pub mod cover;
 pub mod library;
 pub mod lyrics;
+pub mod mix;
 pub mod model;
 pub mod mpris;
 pub mod online;

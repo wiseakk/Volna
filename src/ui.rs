@@ -560,15 +560,11 @@ pub fn draw_with_layout(frame: &mut Frame, app: &mut App, layout: Layout) {
             } else {
                 draw_bottom(buf, &layout, app);
             }
-            if let Some(modal) = app.modal.clone() {
-                let modal_cursor = draw_modal(buf, area, app, &modal);
-                if modal_cursor.is_some() {
-                    cursor = modal_cursor;
-                }
-            }
-            if cursor.is_none() {
-                cursor = main_cursor;
-            }
+            cursor = if let Some(modal) = app.modal.clone() {
+                draw_modal(buf, area, app, &modal)
+            } else {
+                main_cursor
+            };
         }
     }
     if let Some(pos) = cursor {
@@ -4166,7 +4162,11 @@ fn draw_bottom(buf: &mut Buffer, layout: &Layout, app: &mut App) {
     let vol_label = format!("{:>3}%", app.volume);
     let vol_total = vol_w + 1 + display_width(&vol_label) as u16;
     if cx + vol_total <= x + w {
-        let hint = "? help  ·  / search";
+        let hint = if cx + 36 < x + w.saturating_sub(vol_total) {
+            "? help  ·  / search  ·  R mix"
+        } else {
+            "? help  ·  / search"
+        };
         let hint_w = display_width(hint) as u16;
         let vol_x = x + w - vol_total;
         if cx + hint_w + 2 <= vol_x {
@@ -4241,6 +4241,10 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+U", "Clear search while typing"),
             ("a", "Add selected track / album / artist to queue"),
             ("A", "Add everything visible in the current list"),
+            (
+                "R",
+                "Crate Mix: preview local picks for this seed, then queue them next",
+            ),
             ("o / O", "Cycle track sort key / reverse sort direction"),
             ("V", "Cycle Albums layout: auto → grid → list"),
             ("x / Delete", "Remove selected item (queue or folder)"),
@@ -4701,8 +4705,251 @@ fn draw_add_folder(buf: &mut Buffer, area: Rect, app: &mut App, input: &str) -> 
     Some(Position::new(cursor_x, field.y))
 }
 
+/// A preview tape, not a second player. The dial indicates a local take, not
+/// an audio level; the source, reasons and confirmation keys survive resizing.
+fn draw_crate_mix(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Option<Position> {
+    let Modal::CrateMix {
+        seed_title,
+        seed_artist,
+        entries,
+        spin,
+        scroll,
+        ..
+    } = modal
+    else {
+        return None;
+    };
+    let theme = app.theme;
+    let width = area
+        .width
+        .saturating_sub(if area.width < 72 { 2 } else { 6 })
+        .min(92);
+    let height = area
+        .height
+        .saturating_sub(if area.height < 18 { 0 } else { 4 })
+        .min(26);
+    let rect = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    let compact = width < 72;
+    let st = |fg, bg| style(&theme, fg, bg);
+    let body = theme.surface;
+    let head = theme.surface_hi;
+    let strong = st(theme.accent, head).add_modifier(Modifier::BOLD);
+    let text = st(theme.text, body);
+    let muted = st(theme.muted, body);
+    for cy in area.y..area.bottom() {
+        for cx in area.x..area.right() {
+            if let Some(cell) = buf.cell_mut((cx, cy)) {
+                let old = cell.style();
+                let fg = old.fg.map(|c| dim_color(c, 0.45)).unwrap_or(theme.muted);
+                let bg = old.bg.map(|c| dim_color(c, 0.45)).unwrap_or(theme.surface);
+                cell.set_style(Style::default().fg(fg).bg(bg));
+            }
+        }
+    }
+    app.hits = crate::app::HitAreas::default();
+    fill_rect(buf, rect, text);
+    let x = rect.x + 2;
+    let w = rect.width.saturating_sub(4);
+    let top = rect.y;
+    let right = x + w;
+    fill_rect(
+        buf,
+        Rect::new(rect.x, top, rect.width, 2),
+        st(theme.text, head),
+    );
+    put(buf, x, top, w, "◉  CRATE MIX", strong);
+    let take = format!("LOCAL  /  TAKE {:02}", u64::from(*spin) + 1);
+    put_right(buf, x, top, w, &take, st(theme.accent2, head));
+    // Draw the scale and its single tuner needle. It never uses random data
+    // or implies that audio is being measured.
+    let marks = usize::from(w);
+    let needle = (usize::try_from(*spin).unwrap_or_default() % marks.max(1)).saturating_mul(7)
+        % marks.max(1);
+    for i in 0..w {
+        let cur = usize::from(i) == needle;
+        let glyph = if cur {
+            "◆"
+        } else if i.is_multiple_of(8) {
+            "┬"
+        } else {
+            "─"
+        };
+        put(
+            buf,
+            x + i,
+            top + 1,
+            1,
+            glyph,
+            if cur { strong } else { st(theme.border, head) },
+        );
+    }
+
+    let seed_line = format!("{seed_title}  /  {seed_artist}");
+    put(buf, x, top + 3, 5, "FROM", st(theme.muted, body));
+    put(
+        buf,
+        x + 6,
+        top + 3,
+        w.saturating_sub(6),
+        &seed_line,
+        st(theme.text, body).add_modifier(Modifier::BOLD),
+    );
+
+    let row_top = top + 6;
+    let footer = rect.bottom().saturating_sub(2);
+    let row_step = if compact { 2 } else { 1 };
+    let row_count = footer.saturating_sub(row_top) / row_step;
+    let max_scroll = entries.len().saturating_sub(usize::from(row_count));
+    let offset = (*scroll).min(max_scroll);
+    if let Some(Modal::CrateMix { scroll: actual, .. }) = &mut app.modal {
+        *actual = offset;
+    }
+    let label = if entries.is_empty() {
+        "TRACKLIST  /  EMPTY".to_owned()
+    } else {
+        let end = (offset + usize::from(row_count)).min(entries.len());
+        format!(
+            "TRACKLIST  /  {:02}—{:02} OF {:02}",
+            offset + 1,
+            end,
+            entries.len()
+        )
+    };
+    put(
+        buf,
+        x,
+        top + 5,
+        w,
+        &label,
+        st(theme.accent2, body).add_modifier(Modifier::BOLD),
+    );
+    let why_width = 21u16.min(w / 3);
+    if !compact && !entries.is_empty() {
+        put(
+            buf,
+            right - why_width,
+            top + 5,
+            why_width,
+            "WHY THIS CUT",
+            muted,
+        );
+    }
+
+    if entries.is_empty() {
+        put(buf, x, row_top, w, "No cuts after current.", text);
+        put(
+            buf,
+            x,
+            row_top + 1,
+            w,
+            "Try earlier in the queue or add more music.",
+            muted,
+        );
+    } else {
+        let artist_width = (w / 4).clamp(10, 22);
+        let title_width = w.saturating_sub(artist_width + why_width + 8);
+        for (n, entry) in entries
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(usize::from(row_count))
+        {
+            let cy = row_top + (n - offset) as u16 * row_step;
+            let number = format!("{:02}", n + 1);
+            let plate = if (n - offset).is_multiple_of(2) {
+                theme.surface_hi
+            } else {
+                body
+            };
+            fill_rect(buf, Rect::new(x, cy, w, row_step), st(theme.text, plate));
+            put(buf, x, cy, 2, &number, st(theme.accent, plate));
+            if compact {
+                put(
+                    buf,
+                    x + 3,
+                    cy,
+                    w.saturating_sub(3),
+                    &entry.title,
+                    st(theme.text, plate).add_modifier(Modifier::BOLD),
+                );
+                let aw = w.saturating_sub(why_width + 5);
+                put(
+                    buf,
+                    x + 3,
+                    cy + 1,
+                    aw,
+                    &entry.artist,
+                    st(theme.muted, plate),
+                );
+                put_right(
+                    buf,
+                    right - why_width,
+                    cy + 1,
+                    why_width,
+                    entry.reason,
+                    st(theme.accent2, plate),
+                );
+            } else {
+                put(
+                    buf,
+                    x + 4,
+                    cy,
+                    title_width,
+                    &entry.title,
+                    st(theme.text, plate).add_modifier(Modifier::BOLD),
+                );
+                put(
+                    buf,
+                    x + 5 + title_width,
+                    cy,
+                    artist_width,
+                    &entry.artist,
+                    st(theme.muted, plate),
+                );
+                put(
+                    buf,
+                    right - why_width,
+                    cy,
+                    why_width,
+                    entry.reason,
+                    st(theme.accent2, plate),
+                );
+            }
+        }
+        app.hits.list = Some(Rect::new(x, row_top, w, row_count * row_step));
+    }
+    fill_rect(
+        buf,
+        Rect::new(rect.x, footer, rect.width, 2),
+        st(theme.text, head),
+    );
+    let controls = if entries.is_empty() {
+        "Esc  close"
+    } else if compact {
+        "Enter queue next  ·  Tab remix  ·  ↑↓  ·  Esc"
+    } else {
+        "Enter  queue next     Tab  remix     ↑↓  scroll     Esc  cancel"
+    };
+    put(buf, x, footer, w, controls, strong);
+    put(
+        buf,
+        x,
+        footer + 1,
+        w,
+        "Offline mix  /  playback and queue unchanged",
+        st(theme.muted, head),
+    );
+    None
+}
+
 fn draw_modal(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Option<Position> {
     match modal {
+        Modal::CrateMix { .. } => draw_crate_mix(buf, area, app, modal),
         Modal::Help { scroll } => draw_help(buf, area, app, *scroll),
         Modal::AddFolder { input } => draw_add_folder(buf, area, app, input),
     }
@@ -4725,6 +4972,59 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::mpsc::{Receiver, channel};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    fn crate_mix_fixture(count: usize, scroll: usize) -> Modal {
+        Modal::CrateMix {
+            seed_id: "seed".into(),
+            seed_title: "Northern Dial".into(),
+            seed_artist: "Quiet Signal".into(),
+            entries: (1..=count)
+                .map(|i| crate::mix::MixEntry {
+                    track_id: format!("track-{i}"),
+                    title: format!("Cut {i:02}"),
+                    artist: format!("Artist {i:02}"),
+                    reason: "same era",
+                })
+                .collect(),
+            spin: 0,
+            scroll,
+        }
+    }
+
+    #[test]
+    fn crate_mix_minimum_size_keeps_source_reason_and_controls() {
+        let (mut app, root) = test_app("mix-compact");
+        app.modal = Some(crate_mix_fixture(12, usize::MAX));
+        let text = render(&mut app, 56, 14);
+        for expected in [
+            "CRATE MIX",
+            "LOCAL",
+            "Northern Dial",
+            "Cut 12",
+            "same era",
+            "Enter queue next",
+            "Tab",
+            "Esc",
+            "playback and queue unchanged",
+        ] {
+            assert!(text.contains(expected), "missing {expected}: {text}");
+        }
+        assert!(!text.contains("Cut 01"));
+        assert!(app.hits.progress_bar.is_none());
+        assert!(app.take_post_draw_kitty().is_none());
+        finish(&mut app, root);
+    }
+
+    #[test]
+    fn crate_mix_empty_preview_never_promises_queue_next() {
+        let (mut app, root) = test_app("mix-empty");
+        app.modal = Some(crate_mix_fixture(0, 0));
+        let text = render(&mut app, 110, 30);
+        assert!(text.contains("No cuts after current"));
+        assert!(text.contains("Esc"));
+        assert!(!text.contains("queue next"));
+        finish(&mut app, root);
+    }
 
     fn opts() -> LayoutOptions {
         LayoutOptions::default()

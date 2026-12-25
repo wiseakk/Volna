@@ -7,6 +7,7 @@ use crate::cover::{
 };
 use crate::library::{Library, ScanEvent, load_cached_tracks, spawn_scan};
 use crate::lyrics::{LyricLoad, Lyrics, LyricsEvent};
+use crate::mix::{MixEntry, known_recording, make_mix};
 use crate::model::{Track, TrackSource};
 use crate::player::{DefaultResolver, FadeDirection, MediaResolver, Player, PlayerEvent};
 use crate::terminal::CellSize;
@@ -165,8 +166,20 @@ pub enum Detail {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Modal {
-    Help { scroll: usize },
-    AddFolder { input: String },
+    Help {
+        scroll: usize,
+    },
+    AddFolder {
+        input: String,
+    },
+    CrateMix {
+        seed_id: String,
+        seed_title: String,
+        seed_artist: String,
+        entries: Vec<MixEntry>,
+        spin: u32,
+        scroll: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1077,6 +1090,12 @@ impl App {
             self.perform_action(action);
             return;
         }
+        if command.code == KeyCode::Char('R') && !ctrl && !alt {
+            if key.kind != KeyEventKind::Repeat {
+                self.open_crate_mix();
+            }
+            return;
+        }
         if self.focus_mode {
             match command.code {
                 KeyCode::F(1) => self.open_help(),
@@ -1234,6 +1253,42 @@ impl App {
                 }
                 _ => {}
             },
+            Modal::CrateMix {
+                seed_id,
+                entries,
+                spin,
+                ..
+            } => match key.code {
+                KeyCode::Esc => {
+                    self.modal = None;
+                    self.invalidate_hits();
+                }
+                KeyCode::Tab if key.kind != KeyEventKind::Repeat => {
+                    let seed = self
+                        .library
+                        .tracks
+                        .iter()
+                        .chain(self.queue.iter())
+                        .find(|track| track.id == seed_id)
+                        .cloned();
+                    if let Some(seed) = seed {
+                        self.show_crate_mix(&seed, spin.wrapping_add(1));
+                    } else {
+                        self.modal = None;
+                        self.toast_info("Crate Mix: seed no longer in the library");
+                    }
+                }
+                KeyCode::Up => self.scroll_crate_mix(-1),
+                KeyCode::Down => self.scroll_crate_mix(1),
+                KeyCode::PageUp => self.scroll_crate_mix(-6),
+                KeyCode::PageDown => self.scroll_crate_mix(6),
+                KeyCode::Home => self.scroll_crate_mix(isize::MIN),
+                KeyCode::End => self.scroll_crate_mix(isize::MAX),
+                KeyCode::Enter if key.kind != KeyEventKind::Repeat => {
+                    self.accept_crate_mix(&entries);
+                }
+                _ => {}
+            },
             Modal::AddFolder { mut input } => match key.code {
                 KeyCode::Esc => self.modal = None,
                 KeyCode::Enter => self.submit_add_folder(&input),
@@ -1251,6 +1306,210 @@ impl App {
                 }
                 _ => {}
             },
+        }
+    }
+
+    fn open_crate_mix(&mut self) {
+        let selection = if self.focus_mode {
+            self.active_track()
+        } else {
+            self.active_list().and_then(|kind| {
+                let row = self.selected(kind);
+                match kind {
+                    ListKind::Tracks => self
+                        .filtered
+                        .tracks
+                        .get(row)
+                        .and_then(|&index| self.library.tracks.get(index)),
+                    ListKind::Detail => self
+                        .filtered
+                        .detail
+                        .get(row)
+                        .and_then(|&index| self.library.tracks.get(index)),
+                    ListKind::Queue => self.queue.get(row),
+                    _ => self.active_track(),
+                }
+            })
+        };
+        let Some(seed) = selection
+            .filter(|track| track.local_path().is_some())
+            .cloned()
+        else {
+            self.toast_info("Crate Mix: select a local track first");
+            return;
+        };
+        self.show_crate_mix(&seed, 0);
+    }
+
+    fn mix_play_order(&self) -> Vec<usize> {
+        if self.shuffle && self.shuffle_order.len() == self.queue.len() {
+            let mut seen = HashSet::new();
+            if self
+                .shuffle_order
+                .iter()
+                .all(|&index| index < self.queue.len() && seen.insert(index))
+            {
+                return self.shuffle_order.clone();
+            }
+        }
+        (0..self.queue.len()).collect()
+    }
+
+    fn mix_played_count(&self, order: &[usize]) -> usize {
+        self.current
+            .and_then(|current| order.iter().position(|&index| index == current))
+            .map_or(0, |row| row + 1)
+    }
+
+    fn show_crate_mix(&mut self, seed: &Track, spin: u32) {
+        let order = self.mix_play_order();
+        let played = self.mix_played_count(&order);
+        let history: Vec<_> = order[..played]
+            .iter()
+            .map(|&index| self.queue[index].clone())
+            .collect();
+        let entries = make_mix(seed, &self.library.tracks, &history, spin);
+        self.invalidate_hits();
+        self.modal = Some(Modal::CrateMix {
+            seed_id: seed.id.clone(),
+            seed_title: seed.title.clone(),
+            seed_artist: seed.artist.clone(),
+            entries,
+            spin,
+            scroll: 0,
+        });
+    }
+
+    fn accept_crate_mix(&mut self, entries: &[MixEntry]) {
+        // Never interrupt an audible overlap or an unfinished startup restore.
+        if self
+            .incoming_deck
+            .as_ref()
+            .is_some_and(|deck| matches!(deck.phase, FadePhase::Starting | FadePhase::Mixing))
+        {
+            self.toast_info("Crate Mix: wait for the crossfade to finish");
+            return;
+        }
+        if self.pending_restore.is_some() && self.scan.scanning {
+            self.toast_info("Crate Mix: wait for queue restoration");
+            return;
+        }
+        let order = self.mix_play_order();
+        let played = self.mix_played_count(&order);
+        let old_ids: HashSet<_> = order[..played]
+            .iter()
+            .map(|&index| self.queue[index].id.as_str())
+            .collect();
+        let old_recordings: HashSet<_> = order[..played]
+            .iter()
+            .filter_map(|&index| known_recording(&self.queue[index]))
+            .collect();
+        let mut next_ids = HashMap::new();
+        let mut next_recordings = HashMap::new();
+        for &index in &order[played..] {
+            next_ids
+                .entry(self.queue[index].id.as_str())
+                .or_insert(index);
+            if let Some(recording) = known_recording(&self.queue[index]) {
+                next_recordings.entry(recording).or_insert(index);
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut used = HashSet::new();
+        let tracks: Vec<(Option<usize>, Track)> = entries
+            .iter()
+            .filter(|entry| {
+                !old_ids.contains(entry.track_id.as_str()) && seen.insert(entry.track_id.as_str())
+            })
+            .filter_map(|entry| {
+                let fresh = self
+                    .library
+                    .tracks
+                    .iter()
+                    .find(|track| track.id == entry.track_id && track.local_path().is_some())?;
+                let recording = known_recording(fresh);
+                if recording
+                    .as_ref()
+                    .is_some_and(|key| old_recordings.contains(key))
+                {
+                    return None;
+                }
+                let present = next_ids
+                    .get(entry.track_id.as_str())
+                    .copied()
+                    .or_else(|| recording.and_then(|key| next_recordings.get(&key).copied()));
+                if present.is_some_and(|index| !used.insert(index)) {
+                    return None;
+                }
+                Some((
+                    present,
+                    present.map_or(fresh, |index| &self.queue[index]).clone(),
+                ))
+            })
+            .collect();
+        self.modal = None;
+        self.invalidate_hits();
+        if tracks.is_empty() {
+            self.toast_info("Crate Mix: no eligible tracks left");
+            return;
+        }
+        let count = tracks.len();
+        if self.queue.is_empty() {
+            self.queue_add_tracks(tracks.into_iter().map(|(_, track)| track).collect());
+            if self.shuffle {
+                // Rule of the preview: its track order is the order we queue.
+                self.shuffle_order = (0..self.queue.len()).collect();
+            }
+        } else {
+            // The currently playing track and every other queue entry survive.
+            // Reuse the first upcoming occurrence; duplicates added manually
+            // remain at their original relative positions in the tail.
+            let moved: HashSet<_> = tracks.iter().filter_map(|(index, _)| *index).collect();
+            if self.shuffle {
+                let mut shuffled = Vec::with_capacity(order.len() + count);
+                shuffled.extend_from_slice(&order[..played]);
+                for (existing, track) in tracks {
+                    let index = existing.unwrap_or_else(|| {
+                        let index = self.queue.len();
+                        self.queue.push(track);
+                        index
+                    });
+                    shuffled.push(index);
+                }
+                shuffled.extend(
+                    order[played..]
+                        .iter()
+                        .copied()
+                        .filter(|index| !moved.contains(index)),
+                );
+                self.shuffle_order = shuffled;
+            } else {
+                let tail = self.queue.split_off(played);
+                self.queue
+                    .extend(tracks.into_iter().map(|(_, track)| track));
+                self.queue
+                    .extend(tail.into_iter().enumerate().filter_map(|(row, track)| {
+                        (!moved.contains(&(row + played))).then_some(track)
+                    }));
+            }
+            self.cancel_deferred_restore();
+            self.state_dirty = true;
+        }
+        // An existing silent preload can keep running if it is still next.
+        if self.incoming_deck.is_some() && !self.incoming_matches_next() {
+            self.cancel_crossfade();
+        }
+        self.toast_success(format!("Crate Mix: queued {count}"));
+    }
+
+    fn scroll_crate_mix(&mut self, delta: isize) {
+        if let Some(Modal::CrateMix {
+            entries, scroll, ..
+        }) = &mut self.modal
+        {
+            *scroll = scroll
+                .saturating_add_signed(delta)
+                .min(entries.len().saturating_sub(1));
         }
     }
 
@@ -1310,6 +1569,14 @@ impl App {
             match event.kind {
                 MouseEventKind::ScrollDown => self.scroll_help(3),
                 MouseEventKind::ScrollUp => self.scroll_help(-3),
+                _ => {}
+            }
+            return;
+        }
+        if let Some(Modal::CrateMix { .. }) = self.modal {
+            match event.kind {
+                MouseEventKind::ScrollDown => self.scroll_crate_mix(3),
+                MouseEventKind::ScrollUp => self.scroll_crate_mix(-3),
                 _ => {}
             }
             return;
@@ -4917,6 +5184,128 @@ mod tests {
         let mut sorted = app.shuffle_order.clone();
         sorted.sort_unstable();
         assert_eq!(sorted, vec![0, 1, 2, 3]);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn crate_mix_preview_cancel_and_accept_preserve_playback() {
+        let (mut app, base) = test_app("crate-mix-append");
+        app.library = Library::new(sample_tracks());
+        app.filtered.dirty = true;
+        app.refresh_filters();
+        app.queue = vec![sample_tracks()[0].clone(), sample_tracks()[1].clone()];
+        app.current = Some(0);
+        app.position = 33.25;
+        app.active = true;
+        app.paused = false;
+        app.focus_mode = true;
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+
+        // Physical R on ЙЦУКЕН, in Focus, chooses the playing track.
+        app.handle_key(key(KeyCode::Char('К')));
+        assert!(
+            matches!(&app.modal, Some(Modal::CrateMix {seed_id, entries, ..})
+            if seed_id == &app.queue[0].id && entries.len() == 4)
+        );
+        app.handle_key(key(KeyCode::Tab));
+        assert!(matches!(&app.modal, Some(Modal::CrateMix { spin: 1, .. })));
+        assert_eq!(app.queue.len(), 2);
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.modal.is_none());
+        assert_eq!(app.queue.len(), 2);
+
+        app.handle_key(key(KeyCode::Char('R')));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(app.modal.is_none());
+        assert_eq!(app.queue.len(), 5);
+        assert_eq!(app.current, Some(0));
+        assert_eq!(app.position, 33.25);
+        assert!(app.active && !app.paused && app.focus_mode);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn crate_mix_keeps_the_numbered_order_when_shuffle_was_on_with_an_empty_queue() {
+        let (mut app, base) = test_app("crate-mix-empty-shuffle");
+        let tracks = sample_tracks();
+        app.library = Library::new(tracks.clone());
+        app.shuffle = true;
+        app.show_crate_mix(&tracks[0], 0);
+        let Some(Modal::CrateMix { entries, .. }) = &app.modal else {
+            panic!("expected preview");
+        };
+        let expected: Vec<_> = entries.iter().map(|entry| entry.track_id.clone()).collect();
+        let entries = entries.clone();
+        app.accept_crate_mix(&entries);
+        let queued: Vec<_> = app
+            .shuffle_order
+            .iter()
+            .map(|&index| app.queue[index].id.clone())
+            .collect();
+        assert_eq!(queued, expected);
+        assert!(app.paused && !app.active);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn crate_mix_moves_existing_cuts_next_during_shuffle_without_duplication() {
+        let (mut app, base) = test_app("crate-mix-shuffle-next");
+        app.queue = sample_tracks();
+        app.library = Library::new(app.queue.clone());
+        app.current = Some(2);
+        app.shuffle = true;
+        app.shuffle_order = vec![3, 2, 0, 4, 1];
+        app.position = 41.0;
+        app.active = true;
+        app.paused = false;
+        app.focus_mode = true;
+        let old_queue = app.queue.clone();
+
+        app.open_crate_mix();
+        let Some(Modal::CrateMix { entries, .. }) = &app.modal else {
+            panic!("expected preview");
+        };
+        assert_eq!(entries.len(), 3); // Already-played 3 and current 2 don't recur.
+        let entries = entries.clone();
+        let wanted = app
+            .queue
+            .iter()
+            .position(|track| track.id == entries[0].track_id);
+        app.accept_crate_mix(&entries);
+
+        assert_eq!(app.queue, old_queue);
+        assert_eq!(&app.shuffle_order[..2], &[3, 2]);
+        assert_eq!(app.compute_next(), wanted);
+        assert_eq!(app.current, Some(2));
+        assert_eq!(app.position, 41.0);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn crate_mix_search_keeps_r_literal_and_removed_preview_rows_are_safe() {
+        let (mut app, base) = test_app("crate-mix-rescan");
+        let originals = sample_tracks();
+        app.library = Library::new(originals.clone());
+        app.filtered.dirty = true;
+        app.refresh_filters();
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        app.search_focused = true;
+        app.handle_key(key(KeyCode::Char('К')));
+        assert_eq!(app.search, "К");
+        assert!(app.modal.is_none());
+
+        app.search.clear();
+        app.search_focused = false;
+        app.filtered.dirty = true;
+        app.refresh_filters();
+        app.handle_key(key(KeyCode::Char('R')));
+        assert!(matches!(&app.modal, Some(Modal::CrateMix {entries, ..}) if !entries.is_empty()));
+        app.library = Library::new(vec![]);
+        app.handle_key(key(KeyCode::Enter));
+        assert!(app.queue.is_empty());
+        assert!(app.modal.is_none());
+        assert!(app.current.is_none());
+        assert!(!app.active);
         finish(&mut app, base);
     }
 
