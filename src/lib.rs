@@ -1,0 +1,18 @@
+//! Volna — a modern terminal music player.
+//!
+//! The crate is split into a reusable library (this file) and a thin binary
+//! (`src/main.rs`) so the core logic can be exercised by integration tests.
+
+pub mod app;
+pub mod config;
+pub mod cover;
+pub mod library;
+pub mod lyrics;
+pub mod model;
+pub mod mpris;
+pub mod online;
+pub mod player;
+pub mod terminal;
+pub mod ui;
+pub mod util;
+pub mod visualizer;
