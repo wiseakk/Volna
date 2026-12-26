@@ -1632,9 +1632,30 @@ fn draw_track_header(
 }
 
 #[derive(Clone, Copy)]
-enum TrackRowMotion {
-    Wave(usize),
-    Equalizer(u64),
+struct RowPlayback {
+    active: bool,
+    ended: bool,
+    phase: usize,
+}
+
+impl RowPlayback {
+    fn from_app(app: &App) -> Self {
+        Self {
+            active: app.active,
+            ended: app.ended && !app.active,
+            phase: app.row_wave_phase,
+        }
+    }
+
+    fn badge(self, theme: &Theme) -> (&'static str, Color) {
+        if self.ended {
+            ("■", theme.muted)
+        } else if self.active {
+            (row_wave(self.phase), theme.accent)
+        } else {
+            ("♪", theme.accent)
+        }
+    }
 }
 
 fn row_wave(phase: usize) -> &'static str {
@@ -1656,10 +1677,7 @@ fn draw_track_row(
     number: Option<&str>,
     selected: bool,
     current: bool,
-    playing: bool,
-    active: bool,
-    ended: bool,
-    motion: TrackRowMotion,
+    playback: RowPlayback,
     second: Option<&str>,
     third: Option<&str>,
 ) {
@@ -1671,19 +1689,9 @@ fn draw_track_row(
     if selected {
         fill_rect(buf, Rect::new(x, y, width, 1), style(theme, theme.text, bg));
     }
-    let icon_style = style(theme, theme.accent, bg);
     if current {
-        let (glyph, icon_style) = match motion {
-            TrackRowMotion::Wave(phase) if active && !ended => (row_wave(phase), icon_style),
-            TrackRowMotion::Equalizer(tick) if playing => (
-                crate::util::equalizer((tick / 3) as usize),
-                icon_style.add_modifier(Modifier::BOLD),
-            ),
-            _ if ended => ("■", style(theme, theme.muted, bg)),
-            _ if active => ("❚❚", icon_style),
-            _ => ("♪", icon_style),
-        };
-        put(buf, x, y, cols.gutter, glyph, icon_style);
+        let (glyph, ink) = playback.badge(theme);
+        put(buf, x, y, cols.gutter, glyph, style(theme, ink, bg));
     } else if let Some(number) = number {
         put_right(
             buf,
@@ -1979,13 +1987,7 @@ fn draw_track_list(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App
     }
     app.hits.list = Some(Rect::new(main.x, list_y, main.width, list_rows as u16));
     app.last_list_rows = list_rows;
-    let playing = app.is_playing();
-    let active = app.active;
-    let ended = app.ended && !app.active;
-    let motion = match kind {
-        ListKind::Tracks => TrackRowMotion::Wave(app.row_wave_phase),
-        _ => TrackRowMotion::Equalizer(app.tick),
-    };
+    let playback = RowPlayback::from_app(app);
     let app_ref: &App = app;
     let indices: &[usize] = if kind == ListKind::Tracks {
         &app_ref.filtered.tracks
@@ -2051,10 +2053,7 @@ fn draw_track_list(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App
             is_album_detail.then_some(number_label.as_str()),
             selected_row,
             current,
-            playing,
-            active,
-            ended,
-            motion,
+            playback,
             second,
             third,
         );
@@ -2727,6 +2726,7 @@ fn draw_artists(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App) {
     app.hits.list = Some(Rect::new(main.x, list_y, main.width, list_rows as u16));
     app.last_list_rows = list_rows;
     let app_ref: &App = app;
+    let playback = RowPlayback::from_app(app_ref);
     let current_artist = app_ref.active_track().map(|t| t.artist.to_lowercase());
     let end = (offset + list_rows).min(len);
     for (row, pos_idx) in (offset..end).enumerate() {
@@ -2752,13 +2752,14 @@ fn draw_artists(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App) {
             );
         }
         if current {
+            let (glyph, ink) = playback.badge(&theme);
             put(
                 buf,
                 x0,
                 y,
                 gutter,
-                "♪",
-                style(&theme, theme.accent, bg).add_modifier(Modifier::BOLD),
+                glyph,
+                style(&theme, ink, bg).add_modifier(Modifier::BOLD),
             );
         }
         let name_fg = if current { theme.accent } else { theme.text };
@@ -2859,10 +2860,7 @@ fn draw_queue(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App) {
     };
     app.hits.list = Some(Rect::new(main.x, list_y, main.width, list_rows as u16));
     app.last_list_rows = list_rows;
-    let playing = app.is_playing();
-    let active = app.active;
-    let ended = app.ended && !app.active;
-    let motion = TrackRowMotion::Wave(app.row_wave_phase);
+    let playback = RowPlayback::from_app(app);
     let current = app.current;
     let end = (offset + list_rows).min(len);
     for (row, pos_idx) in (offset..end).enumerate() {
@@ -2886,10 +2884,7 @@ fn draw_queue(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App) {
             Some(number.as_str()),
             selected_row,
             is_current,
-            playing,
-            active,
-            ended,
-            motion,
+            playback,
             second,
             None,
         );
@@ -3000,6 +2995,10 @@ fn draw_settings(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App) 
             SettingsRow::Folder(_) => String::new(),
             SettingsRow::AddFolder => "＋ Add music folder…".to_string(),
             SettingsRow::Rescan => "↻ Rescan library".to_string(),
+            SettingsRow::SoulseekDir => match &app.config.soulseek_download_dir {
+                Some(dir) => format!("‹ {} ›", compress_home(dir)),
+                None => "‹ default ›".to_string(),
+            },
             SettingsRow::Help => "? Open help".to_string(),
         }
     };
@@ -3050,6 +3049,7 @@ fn draw_settings(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App) 
             }
             SettingsRow::AddFolder => "Add music folder…".to_string(),
             SettingsRow::Rescan => "Rescan library".to_string(),
+            SettingsRow::SoulseekDir => "Soulseek downloads".to_string(),
             SettingsRow::Help => "Keyboard help".to_string(),
         };
         let label_style = if selected_row {
@@ -3057,7 +3057,10 @@ fn draw_settings(buf: &mut Buffer, layout: &Layout, body_y: u16, app: &mut App) 
         } else {
             let is_action = matches!(
                 row_item,
-                SettingsRow::AddFolder | SettingsRow::Rescan | SettingsRow::Help
+                SettingsRow::AddFolder
+                    | SettingsRow::Rescan
+                    | SettingsRow::SoulseekDir
+                    | SettingsRow::Help
             );
             style(
                 &theme,
@@ -3280,16 +3283,19 @@ fn fg_bold(fg: Color) -> Style {
 }
 
 fn raw_art_colors(app: &App) -> ((u8, u8, u8), (u8, u8, u8)) {
+    let palette = if app.uses_cover_theme() {
+        &app.cover_palette[..]
+    } else {
+        &[]
+    };
     let to_tuple = |c: [u8; 3]| (c[0], c[1], c[2]);
-    let a = app
-        .cover_palette
+    let a = palette
         .first()
         .copied()
         .map(to_tuple)
         .or_else(|| color_to_rgb(app.theme.accent))
         .unwrap_or((0x7A, 0xA2, 0xF7));
-    let b = app
-        .cover_palette
+    let b = palette
         .get(1)
         .copied()
         .map(to_tuple)
@@ -3301,9 +3307,7 @@ fn raw_art_colors(app: &App) -> ((u8, u8, u8), (u8, u8, u8)) {
 // Foreground inks use the corrected cover roles; the background and artwork
 // retain the unmodified pigments. Static presets keep their previous colours.
 fn palette_colors(app: &App) -> ((u8, u8, u8), (u8, u8, u8)) {
-    if app.cover_palette.len() >= 2
-        && (app.config.theme == "dynamic" || (app.config.theme == "from_cover" && app.focus_mode))
-    {
+    if app.cover_palette.len() >= 2 && app.uses_cover_theme() {
         (app.theme.rgb_accent(), app.theme.rgb_accent2())
     } else {
         raw_art_colors(app)
@@ -3325,6 +3329,10 @@ fn draw_focus(buf: &mut Buffer, layout: &Layout, app: &mut App) {
 
 fn draw_focus_background(buf: &mut Buffer, area: Rect, app: &App) {
     let theme = app.theme;
+    if !app.uses_cover_theme() {
+        fill_rect(buf, area, style(&theme, theme.text, theme.surface));
+        return;
+    }
     let surface = color_to_rgb(theme.surface).unwrap_or((24, 29, 43));
     let (accent, accent2) = raw_art_colors(app);
     let w = f64::from(area.width.max(1));
@@ -4294,6 +4302,10 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("PgUp / PgDn", "Move a page"),
             ("g / G, Home/End", "Jump to first / last item"),
             ("/", "Focus search (live filter)"),
+            (
+                "F6",
+                "Search Soulseek via local slskd; Ctrl+D downloads the selected result",
+            ),
             ("Esc", "Clear search / close detail / exit Focus Mode"),
             ("Ctrl+U", "Clear search while typing"),
             ("a", "Add selected track / album / artist to queue"),
@@ -4324,7 +4336,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "Background",
-                "Gradient derived from the current cover-art palette",
+                "Cover gradient in adaptive themes; selected surface in fixed themes",
             ),
             (
                 "Lyrics",
@@ -4658,7 +4670,16 @@ fn dim_color(color: Color, factor: f32) -> Color {
     }
 }
 
-fn draw_add_folder(buf: &mut Buffer, area: Rect, app: &mut App, input: &str) -> Option<Position> {
+fn draw_folder_input(
+    buf: &mut Buffer,
+    area: Rect,
+    app: &mut App,
+    input: &str,
+    title: &str,
+    description: &str,
+    placeholder: &str,
+    hint: &str,
+) -> Option<Position> {
     let theme = app.theme;
     let modal_w = area.width.saturating_sub(8).clamp(36, 64);
     let modal_h = 7u16.min(area.height.saturating_sub(2)).max(5);
@@ -4712,7 +4733,6 @@ fn draw_add_folder(buf: &mut Buffer, area: Rect, app: &mut App, input: &str) -> 
             style(&theme, theme.border, theme.surface_hi),
         );
     }
-    let title = " Add music folder ";
     put(
         buf,
         rect.x + 2,
@@ -4730,7 +4750,7 @@ fn draw_add_folder(buf: &mut Buffer, area: Rect, app: &mut App, input: &str) -> 
             inner_x,
             cy,
             inner_w,
-            "Path to a folder with music (supports ~ and relative paths):",
+            description,
             style(&theme, theme.muted, theme.surface_hi),
         );
         cy += 1;
@@ -4742,7 +4762,7 @@ fn draw_add_folder(buf: &mut Buffer, area: Rect, app: &mut App, input: &str) -> 
         field.x + 1,
         cy,
         field.width.saturating_sub(2),
-        if input.is_empty() { "~/Music" } else { input },
+        if input.is_empty() { placeholder } else { input },
         if input.is_empty() {
             style(&theme, theme.muted, theme.surface)
         } else {
@@ -4757,7 +4777,7 @@ fn draw_add_folder(buf: &mut Buffer, area: Rect, app: &mut App, input: &str) -> 
             inner_x,
             cy,
             inner_w,
-            "Enter add · Esc cancel · Ctrl+U clear",
+            hint,
             style(&theme, theme.muted, theme.surface_hi),
         );
     }
@@ -5018,11 +5038,248 @@ fn draw_crate_mix(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) ->
     None
 }
 
+fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Option<Position> {
+    let Modal::Soulseek {
+        query,
+        waiting,
+        response,
+        scroll,
+        selected,
+    } = modal
+    else {
+        return None;
+    };
+    let w = area.width.saturating_sub(4).min(88);
+    let h = area.height.saturating_sub(4).min(24);
+    let rect = Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - h) / 2,
+        w,
+        h,
+    );
+    let theme = app.theme;
+    let accent = style(&theme, theme.accent, theme.surface_hi).add_modifier(Modifier::BOLD);
+    let normal = style(&theme, theme.text, theme.surface_hi);
+    let muted = style(&theme, theme.muted, theme.surface_hi);
+    fill_rect(buf, rect, normal);
+    let x = rect.x + 1;
+    let y = rect.y;
+    let w = w - 2;
+    put(buf, x, y, w, "Soulseek search", accent);
+    let input = truncate_left(query, usize::from(w - 3));
+    put(buf, x, y + 1, w, &format!("> {input}"), normal);
+    // Download progress gets its own line so the result list stays readable.
+    let download = app.soulseek_download.as_ref().map(|state| {
+        if let Some(message) = state.error {
+            format!("↓ failed · {message}")
+        } else if state.finished {
+            match &state.progress {
+                Some(progress) => format!(
+                    "↓ done · {} of {} file{}",
+                    progress.completed,
+                    progress.total,
+                    if progress.total == 1 { "" } else { "s" }
+                ),
+                None => "↓ done".to_string(),
+            }
+        } else if let Some(progress) = &state.progress {
+            let mut line = format!(
+                "↓ {}/{} files · {:.1}/{:.1} MiB",
+                progress.completed + progress.failed,
+                progress.total,
+                progress.bytes as f64 / 1_048_576.0,
+                progress.total_bytes as f64 / 1_048_576.0
+            );
+            if progress.speed > 0.0 {
+                line.push_str(&format!(
+                    " · {:.1} MiB/s",
+                    progress.speed / 1_048_576.0
+                ));
+            }
+            if state.refused > 0 {
+                line.push_str(&format!(" · {} refused", state.refused));
+            }
+            line
+        } else {
+            let mut line = "↓ queued…".to_string();
+            if state.refused > 0 {
+                line.push_str(&format!(" ({} refused)", state.refused));
+            }
+            line
+        }
+    });
+    if let Some(line) = download {
+        put(buf, x, y + 2, w, &line, accent);
+    }
+    let visible = usize::from(h - 5);
+    let status = match response {
+        Some(Ok(hits)) if !hits.is_empty() => {
+            let from = (*scroll).min(hits.len().saturating_sub(visible));
+            if let Some(Modal::Soulseek { scroll, .. }) = &mut app.modal {
+                *scroll = from;
+            }
+            for (idx, hit) in hits.iter().skip(from).take(visible).enumerate() {
+                let row = y + 4 + idx as u16;
+                let selected_row = from + idx == *selected;
+                put(
+                    buf,
+                    x,
+                    row,
+                    w - 12,
+                    &hit.name,
+                    if selected_row { accent } else { normal },
+                );
+                let label = if hit.size == 0 {
+                    String::new()
+                } else {
+                    format!("{:.1} MiB", hit.size as f64 / 1_048_576.0)
+                };
+                put_right(
+                    buf,
+                    x + w - 11,
+                    row,
+                    11,
+                    &label,
+                    if selected_row { accent } else { muted },
+                );
+            }
+            format!(
+                "{} audio results · {}–{}",
+                hits.len(),
+                from + 1,
+                (from + visible).min(hits.len())
+            )
+        }
+        Some(Ok(_)) => "No audio results".into(),
+        Some(Err(error)) => (*error).into(),
+        None if *waiting => "Searching via local slskd…".into(),
+        None => "Artist, album or track · sent to Soulseek on Enter".into(),
+    };
+    put(buf, x, y + 3, w, &status, muted);
+    put(
+        buf,
+        x,
+        rect.bottom() - 1,
+        w,
+        "Enter  search   Ctrl+D  download   ↑↓  move   Esc  close",
+        accent,
+    );
+    (!waiting).then(|| Position::new(x + 2 + display_width(&input) as u16, y + 1))
+}
+
+fn draw_soulseek_login(buf: &mut Buffer, area: Rect, app: &App, modal: &Modal) -> Option<Position> {
+    let Modal::SoulseekLogin {
+        credentials,
+        secret_field,
+        remember,
+        waiting,
+        error,
+    } = modal
+    else {
+        return None;
+    };
+    let w = area.width.saturating_sub(4).min(76);
+    let h = 9;
+    let rect = Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - h) / 2,
+        w,
+        h,
+    );
+    let theme = app.theme;
+    let accent = style(&theme, theme.accent, theme.surface_hi).add_modifier(Modifier::BOLD);
+    let normal = style(&theme, theme.text, theme.surface_hi);
+    let muted = style(&theme, theme.muted, theme.surface_hi);
+    fill_rect(buf, rect, normal);
+    let x = rect.x + 1;
+    let y = rect.y;
+    let w = w - 2;
+    put(buf, x, y, w, "Soulseek sign in", accent);
+    let user = truncate_left(&credentials.username, usize::from(w - 12));
+    let masked = "•".repeat(
+        credentials
+            .password
+            .chars()
+            .count()
+            .min(usize::from(w - 12)),
+    );
+    put(
+        buf,
+        x,
+        y + 2,
+        w,
+        &format!("Login:    {user}"),
+        if *secret_field { normal } else { accent },
+    );
+    put(
+        buf,
+        x,
+        y + 3,
+        w,
+        &format!("Password: {masked}"),
+        if *secret_field { accent } else { normal },
+    );
+    let save = if *remember {
+        "F2  Remember: on (system keyring)"
+    } else {
+        "F2  Remember: off (this session only)"
+    };
+    put(buf, x, y + 5, w, save, muted);
+    let status = if *waiting {
+        "Connecting…  Esc to close"
+    } else {
+        error.unwrap_or("Use your existing Soulseek account. Search only.")
+    };
+    put(buf, x, y + 6, w, status, muted);
+    put(
+        buf,
+        x,
+        y + 8,
+        w,
+        "Tab  switch field   Enter  sign in   Esc  close",
+        accent,
+    );
+    if *waiting {
+        None
+    } else {
+        let offset = if *secret_field {
+            display_width(&masked)
+        } else {
+            display_width(&user)
+        } as u16;
+        Some(Position::new(
+            x + 10 + offset,
+            y + if *secret_field { 3 } else { 2 },
+        ))
+    }
+}
+
 fn draw_modal(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Option<Position> {
     match modal {
         Modal::CrateMix { .. } => draw_crate_mix(buf, area, app, modal),
+        Modal::SoulseekLogin { .. } => draw_soulseek_login(buf, area, app, modal),
+        Modal::Soulseek { .. } => draw_soulseek(buf, area, app, modal),
         Modal::Help { scroll } => draw_help(buf, area, app, *scroll),
-        Modal::AddFolder { input } => draw_add_folder(buf, area, app, input),
+        Modal::AddFolder { input } => draw_folder_input(
+            buf,
+            area,
+            app,
+            input,
+            " Add music folder ",
+            "Path to a folder with music (supports ~ and relative paths):",
+            "~/Music",
+            "Enter add · Esc cancel · Ctrl+U clear",
+        ),
+        Modal::SoulseekDir { input } => draw_folder_input(
+            buf,
+            area,
+            app,
+            input,
+            " Soulseek download folder ",
+            "Folder for bundled-slskd downloads (supports ~; empty restores the default):",
+            "default folder",
+            "Enter save · Esc cancel · Ctrl+U clear",
+        ),
     }
 }
 
@@ -5829,6 +6086,46 @@ mod tests {
     }
 
     #[test]
+    fn focus_fixed_theme_does_not_change_with_cover_art() {
+        let (mut app, base) = test_app("focus-fixed-theme");
+        let tracks = vec![track("1", "Artist", "Album", "Title", None, None)];
+        app.library = Library::new(tracks.clone());
+        app.queue = tracks;
+        app.current = Some(0);
+        app.active = true;
+        app.focus_mode = true;
+        app.config.theme = "midnight".into();
+        app.lyrics = LyricsState::Found(Lyrics {
+            track_id: "local:/m/1.flac".into(),
+            lines: vec![LyricLine {
+                time: Some(0.0),
+                text: "Synthetic example".into(),
+            }],
+            synced: true,
+            source: LyricsSource::LocalLrc,
+        });
+        app.visualizer_bands = vec![0.5; crate::visualizer::BAND_COUNT];
+        for mode in [
+            VisualizerMode::Bars,
+            VisualizerMode::Wave,
+            VisualizerMode::Symbols,
+        ] {
+            app.config.visualizer_mode = mode;
+            app.cover_palette.clear();
+            app.apply_theme();
+            let original = render_buffer(&mut app, 120, 40);
+            app.cover_palette = vec![[250, 50, 20], [20, 240, 100]];
+            app.apply_theme();
+            let recolored = render_buffer(&mut app, 120, 40);
+            assert!(
+                original == recolored,
+                "fixed Focus palette drifted with cover art in {mode:?}"
+            );
+        }
+        finish(&mut app, base);
+    }
+
+    #[test]
     fn focus_adaptive_palette_keeps_artist_controls_and_lyrics_legible() {
         let (mut app, base) = test_app("focus-contrast");
         let tracks = vec![track("1", "Дора", "Album", "Title", None, None)];
@@ -6081,7 +6378,11 @@ mod tests {
         ));
         let music = base.join("music");
         std::fs::create_dir_all(&music).unwrap();
-        let paths = Paths::with_base(base.join("config"), base.join("cache"));
+        let paths = Paths::with_base(
+            base.join("config"),
+            base.join("cache"),
+            base.join("data"),
+        );
         let (tx, rx) = channel();
         let app = App::new(paths, Config::default(), Some(vec![music]), false, tx);
         wait_for_scan(&rx);
@@ -6209,7 +6510,7 @@ mod tests {
     }
 
     #[test]
-    fn row_polish_playing_wave_animates_in_tracks_and_queue_and_freezes_on_pause() {
+    fn playing_wave_matches_across_music_lists_and_freezes_on_pause() {
         let (mut app, base) = test_app("row-wave");
         let song = track("1", "Artist", "Album", "Song", None, None);
         app.library = Library::new(vec![song.clone()]);
@@ -6223,8 +6524,18 @@ mod tests {
         let start = app.last_tick;
         let wave = |app: &mut App| {
             let mut glyphs = Vec::new();
-            for view in [View::Tracks, View::Queue] {
+            let album = app.library.albums[0].key.clone();
+            for (view, detail, name) in [
+                (View::Tracks, None, "S"),
+                (View::Queue, None, "S"),
+                (View::Artists, None, "A"),
+                (View::Artists, Some(Detail::Artist("Artist".into())), "S"),
+                (View::Albums, Some(Detail::Album(album)), "S"),
+            ] {
                 app.view = view;
+                app.detail = detail;
+                app.filtered.dirty = true;
+                app.prepare_lists();
                 let buffer = render_buffer(app, 120, 32);
                 let list = app.hits.list.unwrap();
                 glyphs.push(
@@ -6233,11 +6544,11 @@ mod tests {
                         .collect::<String>(),
                 );
                 let title = buffer.cell((list.x + 3, list.y)).unwrap();
-                assert_eq!(title.symbol(), "S");
+                assert_eq!(title.symbol(), name, "{view:?} {:?}", app.detail);
                 assert_eq!(title.fg, app.theme.accent);
                 assert_eq!(title.bg, app.theme.surface_hi);
             }
-            assert_eq!(glyphs[0], glyphs[1]);
+            assert!(glyphs.iter().all(|glyph| glyph == &glyphs[0]), "{glyphs:?}");
             glyphs.remove(0)
         };
 

@@ -120,3 +120,10 @@ Original notices were copied byte-for-byte from cached crate distributions. For 
 | [zmij](https://crates.io/crates/zmij/1.0.23) | 1.0.23 | MIT | [LICENSE-MIT](third_party_licenses/23f18e03dc49-LICENSE-MIT) |
 | [zune-core](https://crates.io/crates/zune-core/0.5.5) | 0.5.5 | MIT OR Apache-2.0 OR Zlib | [LICENSE-APACHE](third_party_licenses/c71d239df917-LICENSE-APACHE) · [LICENSE-MIT](third_party_licenses/d30047bca3b5-LICENSE-MIT) · [LICENSE-ZLIB](third_party_licenses/d201d14804d3-LICENSE-ZLIB) |
 | [zune-jpeg](https://crates.io/crates/zune-jpeg/0.5.17) | 0.5.17 | MIT OR Apache-2.0 OR Zlib | [LICENSE-APACHE](third_party_licenses/c71d239df917-LICENSE-APACHE) · [LICENSE-MIT](third_party_licenses/d30047bca3b5-LICENSE-MIT) · [LICENSE-ZLIB](third_party_licenses/d201d14804d3-LICENSE-ZLIB) |
+
+## Optional Linux Soulseek companion
+
+The separate, unmodified slskd 0.26.2 executable is downloaded from its
+upstream release by `packaging/install-soulseek-helper.sh`. Its distribution
+contains the upstream license. The pinned release source and build scripts
+are available at https://github.com/slskd/slskd/tree/0.26.2.
