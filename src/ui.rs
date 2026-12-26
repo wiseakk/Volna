@@ -5068,6 +5068,19 @@ fn draw_crate_mix(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) ->
     None
 }
 
+/// Status line for a search that returned no rows. An empty raw result
+/// means the network never distributed the query — Soulseek does not relay
+/// searches containing certain artist/album names — so point at track
+/// titles rather than blaming the format filter. When hits exist but the
+/// filter hid them, name the filter instead.
+fn empty_status(hits_empty: bool, flac_only: bool, noun: &str) -> String {
+    if hits_empty {
+        "No results · Soulseek blocks some artist/album names — try a track title".to_string()
+    } else {
+        format!("No {} {noun}", if flac_only { "FLAC" } else { "audio" })
+    }
+}
+
 fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Option<Position> {
     let Modal::Soulseek {
         query,
@@ -5213,7 +5226,7 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
             soulseek::SearchTab::Tracks => {
                 let view = soulseek::view(hits, *flac_only, *sort);
                 if view.is_empty() {
-                    format!("No {} results", if *flac_only { "FLAC" } else { "audio" })
+                    empty_status(hits.is_empty(), *flac_only, "results")
                 } else {
                     let from = (*scroll).min(view.len().saturating_sub(visible));
                     if let Some(Modal::Soulseek { scroll, .. }) = &mut app.modal {
@@ -5262,7 +5275,7 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
             soulseek::SearchTab::Albums => {
                 let rows = soulseek::albums(hits, *flac_only, *sort);
                 if rows.is_empty() {
-                    format!("No {} albums", if *flac_only { "FLAC" } else { "audio" })
+                    empty_status(hits.is_empty(), *flac_only, "albums")
                 } else {
                     let from = (*scroll).min(rows.len().saturating_sub(visible));
                     if let Some(Modal::Soulseek { scroll, .. }) = &mut app.modal {
@@ -5564,6 +5577,16 @@ mod tests {
         assert!(app.hits.progress_bar.is_none());
         assert!(app.take_post_draw_kitty().is_none());
         finish(&mut app, root);
+    }
+
+    #[test]
+    fn empty_status_separates_blocked_query_from_format_filter() {
+        assert_eq!(
+            empty_status(true, true, "results"),
+            "No results · Soulseek blocks some artist/album names — try a track title"
+        );
+        assert_eq!(empty_status(false, true, "results"), "No FLAC results");
+        assert_eq!(empty_status(false, false, "albums"), "No audio albums");
     }
 
     #[test]

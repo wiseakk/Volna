@@ -20,6 +20,12 @@ REQUESTS = []
 SEARCH_ID = "4360db4a-3564-4f4f-8095-db5be99badff"
 KEY = "test-key-not-a-real-secret"
 QUERY = "Выдуманный артист"
+# A query the fabricated network refuses to distribute, mirroring Soulseek's
+# server-side block of certain artist/album names: it completes with zero
+# responses instead of files, so the modal must explain that rather than
+# blame the FLAC filter.
+BLOCKED = "blocked-query"
+LAST_QUERY = {"value": None}
 
 
 class Slskd(BaseHTTPRequestHandler):
@@ -35,12 +41,17 @@ class Slskd(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        query = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        REQUESTS.append(("POST", self.path, self.headers["X-API-Key"], query))
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        REQUESTS.append(("POST", self.path, self.headers["X-API-Key"], body))
+        if self.path == "/api/v0/searches":
+            LAST_QUERY["value"] = body.get("searchText")
         self.send_json(200, {"id": SEARCH_ID})
 
     def do_GET(self):
         REQUESTS.append(("GET", self.path, self.headers["X-API-Key"], None))
+        if LAST_QUERY["value"] == BLOCKED:
+            self.send_json(200, {"id": SEARCH_ID, "isComplete": True, "responses": []})
+            return
         self.send_json(200, {"id": SEARCH_ID, "isComplete": True, "responses": [
             {"username": "Fake Peer", "uploadSpeed": 5242880, "files": [
                 {"filename": "Folder\\Test Metadata Only.flac", "size": 10485760},
@@ -151,6 +162,14 @@ def exercise(binary, workspace):
         assert batch[2] == KEY
         assert batch[3]["username"] == "Fake Peer"
         assert batch[3]["files"] == [{"filename": "Folder\\Test Metadata Only.flac", "size": 10485760}]
+        # A query the network refuses to distribute completes with zero
+        # responses; the modal must explain the block instead of blaming the
+        # FLAC filter. Ctrl+U clears the previous query first.
+        os.write(master, b"\x15")
+        mark = len(wire)
+        os.write(master, BLOCKED.encode() + b"\r")
+        expect(b"Soulseek blocks some artist/album names", mark)
+        expect(b"try a track title", mark)
         os.write(master, b"\x1b")
         expect(b"Tracks")
         os.write(master, b"q")
