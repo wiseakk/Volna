@@ -18,9 +18,23 @@ pub const QUERY_LIMIT: usize = 180;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
-    /// Sanitized base name shown in the results list.
+    /// Sanitized base name; the deduplication key together with the size.
     pub name: String,
+    /// Artist inferred from the shared folder layout; may be empty.
+    pub artist: String,
+    /// Track title parsed from the base name; falls back to the base name.
+    pub title: String,
+    /// Album folder inferred from the shared layout; may be empty.
+    pub album: String,
+    /// Folder part of the remote path with '/' separators; the album
+    /// grouping key. Empty for flat shares.
+    pub dir: String,
     pub size: u64,
+    /// Upload speed the peer reported with its search response, in bytes
+    /// per second; zero when slskd has no speed to report.
+    pub speed: u64,
+    /// True when the peer reported a free upload slot.
+    pub free_slot: bool,
     /// Full remote path as shared by the peer; required to enqueue a download.
     pub remote: String,
     /// Peer sharing the file; empty when slskd omits it.
@@ -55,11 +69,18 @@ struct SearchState {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Peer {
     #[serde(default)]
     username: String,
     #[serde(default)]
     files: Vec<RemoteFile>,
+    /// Upload speed the peer reported with this response, in bytes per
+    /// second; zero when slskd has no speed to report.
+    #[serde(default)]
+    upload_speed: u64,
+    #[serde(default)]
+    has_free_upload_slot: bool,
 }
 
 #[derive(Deserialize)]
@@ -194,9 +215,104 @@ fn valid_username(name: &str) -> bool {
     !name.is_empty() && name.len() <= 500 && !name.chars().any(char::is_control)
 }
 
+/// Upper bound on raw hits kept from one search; `view` caps the visible
+/// list separately.
+const RAW_LIMIT: usize = 1500;
+
+/// Rows the modal renders at most.
+pub const DISPLAY_LIMIT: usize = 160;
+
+const AUDIO_EXTENSIONS: [&str; 11] = [
+    "flac", "mp3", "opus", "ogg", "m4a", "aac", "wav", "alac", "aiff", "ape", "wv",
+];
+
+/// Result order the modal lists hits in; Ctrl+S cycles through the modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortMode {
+    /// Fastest peer first; ties prefer a free slot, then size, then name.
+    #[default]
+    Speed,
+    /// Largest file first.
+    Size,
+    /// Name ascending, case-insensitive.
+    Name,
+}
+
+impl SortMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Speed => Self::Size,
+            Self::Size => Self::Name,
+            Self::Name => Self::Speed,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Speed => "speed",
+            Self::Size => "size",
+            Self::Name => "name",
+        }
+    }
+}
+
+pub fn is_flac(hit: &Hit) -> bool {
+    hit.name
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("flac"))
+}
+
+/// Splits a remote path into its folder part plus the artist and album
+/// inferred from the trailing folder segments: `Artist/Album/track.ext`
+/// yields both, `Artist/track.ext` yields only the artist, flat shares
+/// yield neither.
+fn parse_layout(remote: &str) -> (String, String, String) {
+    let mut segments: Vec<&str> = remote.split(['/', '\\']).collect();
+    segments.pop(); // the base file name
+    let dirs: Vec<&str> = segments
+        .iter()
+        .copied()
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    let dir = dirs.join("/");
+    let (album, artist) = match dirs.len() {
+        0 => (String::new(), String::new()),
+        1 => (String::new(), dirs[0].trim().to_string()),
+        _ => (
+            dirs[dirs.len() - 1].trim().to_string(),
+            dirs[dirs.len() - 2].trim().to_string(),
+        ),
+    };
+    (dir, artist, album)
+}
+
+/// Strips a leading track number ("01 - ", "12. ", "03) ") from the file
+/// stem; returns the trimmed stem untouched when no such prefix exists.
+fn parse_title(stem: &str) -> String {
+    let trimmed = stem.trim();
+    let digit_end = trimmed
+        .char_indices()
+        .find(|(_, c)| !c.is_ascii_digit())
+        .map(|(i, _)| i)
+        .unwrap_or(trimmed.len());
+    if digit_end == 0 || digit_end >= trimmed.len() {
+        return trimmed.to_string();
+    }
+    let rest = trimmed[digit_end..].trim_start();
+    let Some(rest) = rest.strip_prefix(['-', '–', '.', ')', ':']) else {
+        return trimmed.to_string();
+    };
+    let rest = rest.trim();
+    if rest.is_empty() {
+        trimmed.to_string()
+    } else {
+        rest.to_string()
+    }
+}
+
 fn results(state: SearchState) -> Arc<[Hit]> {
     let mut hits = Vec::new();
-    for peer in state.responses {
+    'peers: for peer in state.responses {
         let username = sanitize_text(&peer.username);
         let username = username.chars().take(64).collect::<String>();
         for file in peer.files {
@@ -207,51 +323,104 @@ fn results(state: SearchState) -> Arc<[Hit]> {
                 continue;
             }
             let name = remote.rsplit(['/', '\\']).next().unwrap_or_default();
-            let Some((_, ext)) = name.rsplit_once('.') else {
+            let Some((stem, ext)) = name.rsplit_once('.') else {
                 continue;
             };
-            if !matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "flac"
-                    | "mp3"
-                    | "opus"
-                    | "ogg"
-                    | "m4a"
-                    | "aac"
-                    | "wav"
-                    | "alac"
-                    | "aiff"
-                    | "ape"
-                    | "wv"
-            ) || name.is_empty()
+            if !AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+                || name.is_empty()
                 || name.chars().count() > 512
             {
                 continue;
             }
+            let (dir, artist, album) = parse_layout(&remote);
+            let title = parse_title(stem);
+            let title = if title.is_empty() {
+                name.to_string()
+            } else {
+                title
+            };
             hits.push(Hit {
                 name: name.to_string(),
+                artist,
+                title,
+                album,
+                dir,
                 size: file.size,
+                speed: peer.upload_speed,
+                free_slot: peer.has_free_upload_slot,
                 remote,
                 username: username.clone(),
             });
+            if hits.len() >= RAW_LIMIT {
+                break 'peers;
+            }
         }
     }
-    hits.sort_unstable_by(|a, b| {
-        let flac = |hit: &Hit| {
-            hit.name
-                .rsplit_once('.')
-                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("flac"))
-        };
-        flac(b)
-            .cmp(&flac(a))
-            .then(a.name.cmp(&b.name))
-            .then(a.size.cmp(&b.size))
-    });
-    // Same display name and size from any peer counts as one result; the
-    // first copy keeps its remote path and username for downloads.
-    hits.dedup_by(|a, b| a.name == b.name && a.size == b.size);
-    hits.truncate(160);
     hits.into()
+}
+
+/// Applies the FLAC-only filter, collapses duplicate (name, size) results
+/// to the fastest peer's copy, orders the list, and caps it for display.
+pub fn view(hits: &[Hit], flac_only: bool, sort: SortMode) -> Arc<[Hit]> {
+    let mut kept: Vec<Hit> = if flac_only {
+        hits.iter().filter(|hit| is_flac(hit)).cloned().collect()
+    } else {
+        hits.to_vec()
+    };
+    // Same display name and size from any peer counts as one result; the
+    // copy with the highest reported speed wins.
+    kept.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then(a.size.cmp(&b.size))
+            .then(b.speed.cmp(&a.speed))
+            .then(b.free_slot.cmp(&a.free_slot))
+            .then(a.username.cmp(&b.username))
+    });
+    kept.dedup_by(|a, b| a.name == b.name && a.size == b.size);
+    match sort {
+        SortMode::Speed => kept.sort_by(|a, b| {
+            b.speed
+                .cmp(&a.speed)
+                .then(b.free_slot.cmp(&a.free_slot))
+                .then(b.size.cmp(&a.size))
+                .then(a.name.cmp(&b.name))
+        }),
+        SortMode::Size => kept.sort_by(|a, b| b.size.cmp(&a.size).then(a.name.cmp(&b.name))),
+        SortMode::Name => {
+            let mut keyed: Vec<(String, Hit)> = kept
+                .into_iter()
+                .map(|hit| (hit.name.to_lowercase(), hit))
+                .collect();
+            keyed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.name.cmp(&b.1.name)));
+            kept = keyed.into_iter().map(|(_, hit)| hit).collect();
+        }
+    }
+    kept.truncate(DISPLAY_LIMIT);
+    kept.into()
+}
+
+/// Every file the selected hit's peer shares in the same folder (the
+/// "album"), honouring the FLAC-only filter; a flat share yields just the
+/// selected file. Sorted by path so albums stay in track order.
+pub fn album_files(hits: &[Hit], selected: &Hit, flac_only: bool) -> Vec<(String, u64)> {
+    let mut files: Vec<(String, u64)> = Vec::new();
+    if selected.dir.is_empty() {
+        return vec![(selected.remote.clone(), selected.size)];
+    }
+    for hit in hits {
+        if hit.username != selected.username || hit.dir != selected.dir {
+            continue;
+        }
+        if flac_only && !is_flac(hit) {
+            continue;
+        }
+        if !files.iter().any(|(remote, _)| remote == &hit.remote) {
+            files.push((hit.remote.clone(), hit.size));
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files
 }
 
 /// Runs one fixed-route loopback request and returns the HTTP status plus
@@ -482,31 +651,210 @@ mod tests {
     }
 
     #[test]
-    fn results_prefer_flac_and_dedup_by_name_and_size() {
+    fn results_parse_layout_and_keep_every_audio_format() {
         let state = serde_json::from_str(
-            r#"{"isComplete":true,"responses":[{"username":"peer one","files":[
-        {"filename":"hidden\\Z.FLAC","size":10},{"filename":"other/Z.FLAC","size":10},
-        {"filename":"hidden/A\u001b.mp3","size":30},{"filename":"unrelated.zip","size":40}
+            r#"{"isComplete":true,"responses":[{"username":"peer one","uploadSpeed":5242880,"hasFreeUploadSlot":true,"files":[
+        {"filename":"Artist\\Album\\01 - Intro.flac","size":10},
+        {"filename":"Artist/Album/02.Track.mp3","size":20},
+        {"filename":"flat.wav","size":30},
+        {"filename":"unrelated.zip","size":40}
         ]}]}"#,
         )
         .unwrap();
+        let hits = results(state);
+        assert_eq!(hits.len(), 3, "non-audio files stay out of the raw list");
+        assert_eq!(hits[0].name, "01 - Intro.flac");
+        assert_eq!(hits[0].artist, "Artist");
+        assert_eq!(hits[0].album, "Album");
+        assert_eq!(hits[0].title, "Intro");
+        assert_eq!(hits[0].dir, "Artist/Album");
+        assert_eq!(hits[0].speed, 5_242_880);
+        assert!(hits[0].free_slot);
+        assert_eq!(hits[1].title, "Track", "dot separator is stripped too");
+        assert_eq!(hits[1].dir, "Artist/Album");
+        assert_eq!(hits[2].name, "flat.wav");
+        assert!(hits[2].dir.is_empty());
+        assert_eq!(hits[2].title, "flat");
+    }
+
+    #[test]
+    fn view_filters_flac_dedups_to_fastest_peer_and_sorts() {
+        let hits: Vec<Hit> = vec![
+            Hit {
+                name: "slow.flac".into(),
+                artist: String::new(),
+                title: "slow".into(),
+                album: String::new(),
+                dir: String::new(),
+                size: 100,
+                speed: 1000,
+                free_slot: false,
+                remote: "a/slow.flac".into(),
+                username: "slow peer".into(),
+            },
+            Hit {
+                name: "fast.flac".into(),
+                artist: String::new(),
+                title: "fast".into(),
+                album: String::new(),
+                dir: String::new(),
+                size: 200,
+                speed: 9000,
+                free_slot: true,
+                remote: "b/fast.flac".into(),
+                username: "fast peer".into(),
+            },
+            Hit {
+                name: "fast.flac".into(),
+                artist: String::new(),
+                title: "fast".into(),
+                album: String::new(),
+                dir: String::new(),
+                size: 200,
+                speed: 4000,
+                free_slot: false,
+                remote: "c/fast.flac".into(),
+                username: "mid peer".into(),
+            },
+            Hit {
+                name: "note.mp3".into(),
+                artist: String::new(),
+                title: "note".into(),
+                album: String::new(),
+                dir: String::new(),
+                size: 50,
+                speed: 7000,
+                free_slot: false,
+                remote: "d/note.mp3".into(),
+                username: "peer".into(),
+            },
+        ];
+        let flac = view(&hits, true, SortMode::Speed);
+        assert_eq!(flac.len(), 2, "FLAC-only drops the mp3");
+        assert_eq!(flac[0].remote, "b/fast.flac", "speed sort, fastest first");
         assert_eq!(
-            &*results(state),
-            &[
-                Hit {
-                    name: "Z.FLAC".into(),
-                    size: 10,
-                    remote: "hidden\\Z.FLAC".into(),
-                    username: "peer one".into(),
-                },
-                Hit {
-                    name: "A.mp3".into(),
-                    size: 30,
-                    remote: "hidden/A.mp3".into(),
-                    username: "peer one".into(),
-                },
-            ]
+            flac[0].username, "fast peer",
+            "dedup keeps the fastest copy"
         );
+        assert_eq!(flac[1].remote, "a/slow.flac");
+        let all = view(&hits, false, SortMode::Speed);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].remote, "b/fast.flac");
+        assert_eq!(all[1].remote, "d/note.mp3");
+        assert_eq!(all[2].remote, "a/slow.flac");
+        let by_size = view(&hits, true, SortMode::Size);
+        assert_eq!(by_size[0].size, 200);
+        assert_eq!(by_size[1].size, 100);
+        let by_name = view(&hits, false, SortMode::Name);
+        assert_eq!(by_name[0].name, "fast.flac");
+        assert_eq!(by_name[1].name, "note.mp3");
+        assert_eq!(by_name[2].name, "slow.flac");
+    }
+
+    #[test]
+    fn album_files_group_by_peer_and_folder_and_honour_the_filter() {
+        let hits: Vec<Hit> = vec![
+            Hit {
+                name: "01 - One.flac".into(),
+                artist: "Artist".into(),
+                title: "One".into(),
+                album: "Album".into(),
+                dir: "Artist/Album".into(),
+                size: 10,
+                speed: 0,
+                free_slot: false,
+                remote: "Artist\\Album\\01 - One.flac".into(),
+                username: "peer".into(),
+            },
+            Hit {
+                name: "02 - Two.flac".into(),
+                artist: "Artist".into(),
+                title: "Two".into(),
+                album: "Album".into(),
+                dir: "Artist/Album".into(),
+                size: 20,
+                speed: 0,
+                free_slot: false,
+                remote: "Artist\\Album\\02 - Two.flac".into(),
+                username: "peer".into(),
+            },
+            Hit {
+                name: "03 - Three.mp3".into(),
+                artist: "Artist".into(),
+                title: "Three".into(),
+                album: "Album".into(),
+                dir: "Artist/Album".into(),
+                size: 30,
+                speed: 0,
+                free_slot: false,
+                remote: "Artist\\Album\\03 - Three.mp3".into(),
+                username: "peer".into(),
+            },
+            Hit {
+                name: "01 - One.flac".into(),
+                artist: "Other".into(),
+                title: "One".into(),
+                album: "Album".into(),
+                dir: "Other/Album".into(),
+                size: 10,
+                speed: 0,
+                free_slot: false,
+                remote: "Other\\Album\\01 - One.flac".into(),
+                username: "peer".into(),
+            },
+            Hit {
+                name: "01 - One.flac".into(),
+                artist: "Artist".into(),
+                title: "One".into(),
+                album: "Album".into(),
+                dir: "Artist/Album".into(),
+                size: 10,
+                speed: 0,
+                free_slot: false,
+                remote: "Artist\\Album\\01 - One.flac".into(),
+                username: "other peer".into(),
+            },
+        ];
+        let files = album_files(&hits, &hits[0], true);
+        assert_eq!(
+            files,
+            vec![
+                ("Artist\\Album\\01 - One.flac".to_string(), 10),
+                ("Artist\\Album\\02 - Two.flac".to_string(), 20),
+            ],
+            "only the selected peer's folder, FLAC only"
+        );
+        let all = album_files(&hits, &hits[0], false);
+        assert_eq!(all.len(), 3, "all-audio includes the mp3");
+        let flat = Hit {
+            name: "flat.flac".into(),
+            artist: String::new(),
+            title: "flat".into(),
+            album: String::new(),
+            dir: String::new(),
+            size: 5,
+            speed: 0,
+            free_slot: false,
+            remote: "flat.flac".into(),
+            username: "peer".into(),
+        };
+        assert_eq!(
+            album_files(&hits, &flat, true),
+            vec![("flat.flac".to_string(), 5)],
+            "a flat share downloads just the selected file"
+        );
+    }
+
+    #[test]
+    fn titles_strip_track_numbers_but_keep_other_leading_digits() {
+        assert_eq!(parse_title("01 - Intro"), "Intro");
+        assert_eq!(parse_title("12. Track"), "Track");
+        assert_eq!(parse_title("3) Song"), "Song");
+        assert_eq!(parse_title("07–Break"), "Break");
+        assert_eq!(parse_title("2001 Odyssey"), "2001 Odyssey");
+        assert_eq!(parse_title("Intro"), "Intro");
+        assert_eq!(parse_title("01"), "01");
+        assert_eq!(parse_title("01 -"), "01 -");
     }
 
     #[test]

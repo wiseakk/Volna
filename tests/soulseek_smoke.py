@@ -42,7 +42,7 @@ class Slskd(BaseHTTPRequestHandler):
     def do_GET(self):
         REQUESTS.append(("GET", self.path, self.headers["X-API-Key"], None))
         self.send_json(200, {"id": SEARCH_ID, "isComplete": True, "responses": [
-            {"files": [
+            {"username": "Fake Peer", "uploadSpeed": 5242880, "files": [
                 {"filename": "Folder\\Test Metadata Only.flac", "size": 10485760},
                 {"filename": "Folder\\Not Audio.zip", "size": 12},
                 {"filename": "Folder\\Terminal\x1bInjection.mp3", "size": 21},
@@ -57,14 +57,14 @@ def exercise(binary, workspace):
     process = None
     wire = bytearray()
 
-    def expect(word):
-        start = len(wire)
+    def expect(word, start=None):
+        begin = len(wire) if start is None else start
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline and process.poll() is None:
             readable, _, _ = select.select([master], [], [], 0.1)
             if readable:
                 wire.extend(os.read(master, 16384))
-            printable = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", wire[start:])
+            printable = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", wire[begin:])
             if word.replace(b" ", b"") in printable.replace(b" ", b""):
                 return
         raise AssertionError(f"{word!r} missing in Volna PTY output: {wire[-400:]!r}")
@@ -82,13 +82,25 @@ def exercise(binary, workspace):
         expect(b"Soulseek search")
         assert not REQUESTS, "opened search must not send requests"
         os.write(master, QUERY.encode() + b"\r")
-        expect(b"Test Metadata Only.flac")
+        # Row title, speed column and footer all land in one redraw; share
+        # one start mark so each assertion can see the same frame.
+        mark = len(wire)
+        expect(b"Test Metadata Only", mark)
+        expect(b"5.0 MiB/s", mark)
         assert b"Not Audio.zip" not in wire
         assert b"\x1bInjection" not in wire
         assert KEY.encode() not in wire
         assert REQUESTS[0][:3] == ("POST", "/api/v0/searches", KEY)
         assert REQUESTS[0][3]["searchText"] == QUERY
         assert REQUESTS[1:] == [("GET", f"/api/v0/searches/{SEARCH_ID}?includeResponses=true", KEY, None)]
+        # Ctrl+F widens the list to every audio format and reveals the album hint.
+        os.write(master, b"\x06")
+        mark = len(wire)
+        expect(b"2 audio", mark)
+        expect(b"TerminalInjection", mark)
+        expect(b"Ctrl+A downloads the album", mark)
+        os.write(master, b"\x06")
+        expect(b"1 FLAC")
         os.write(master, b"\x1b")
         expect(b"Tracks")
         os.write(master, b"q")
