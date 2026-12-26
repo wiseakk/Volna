@@ -2,23 +2,23 @@
  
 <img src="docs/volna-mark.svg" width="72" alt="Volna">
 
-**Музыкальный плеер для Linux, который живёт в терминале.** Дай ему папку с музыкой: Volna соберёт библиотеку, разложит её по альбомам и исполнителям и запустит выбранный трек через mpv. Аккаунт, подписка и сервер не нужны.
+**Музыкальный плеер для Linux, который живёт в терминале.** Дай ему папку с музыкой: Volna соберёт библиотеку, разложит её по альбомам и исполнителям и запустит выбранный трек через mpv. Для библиотеки аккаунт, подписка и сервер не нужны; каталог Яндекс Музыки и Soulseek подключаются по желанию.
 
-[Скачать для Linux x86_64](https://github.com/wiseakk/Volna/releases/tag/v0.2.0) · [Первый запуск](#первый-запуск) · [English quick start](#english-quick-start)
+[Скачать для Linux x86_64](https://github.com/wiseakk/Volna/releases/tag/v0.2.1) · [Сайт](https://wiseakk.github.io/Volna/) · [Первый запуск](#первый-запуск) · [English quick start](#english-quick-start)
 
 ![Библиотека Volna в терминале](docs/volna-library.png)
 
 ## Первый запуск
 
-**Готовая сборка 0.2.0 Preview:** Linux x86_64 с glibc **2.43 или новее**. Для воспроизведения нужен `mpv` в PATH. На Arch/CachyOS его можно установить командой `sudo pacman -S --needed mpv`. Если у тебя другая архитектура или более старая glibc, выбери [сборку из исходников](#сборка-из-исходников) вместо этого архива.
+**Готовая сборка 0.2.1:** Linux x86_64 с glibc **2.43 или новее**. Для воспроизведения нужен `mpv` в PATH. На Arch/CachyOS его можно установить командой `sudo pacman -S --needed mpv`. Если у тебя другая архитектура или более старая glibc, выбери [сборку из исходников](#сборка-из-исходников) вместо этого архива.
 
-1. Со [страницы релиза](https://github.com/wiseakk/Volna/releases/tag/v0.2.0) скачай **Volna-0.2.0-linux-x86_64.tar.gz** и **SHA256SUMS.txt** в одну папку.
+1. Со [страницы релиза](https://github.com/wiseakk/Volna/releases/tag/v0.2.1) скачай **Volna-0.2.1-linux-x86_64.tar.gz** и **SHA256SUMS.txt** в одну папку.
 2. Открой терминал в этой папке. Проверь контрольную сумму и распакуй архив:
 
    ```sh
    sha256sum -c SHA256SUMS.txt &&
-     tar -xzf Volna-0.2.0-linux-x86_64.tar.gz &&
-     cd Volna-0.2.0-linux-x86_64
+     tar -xzf Volna-0.2.1-linux-x86_64.tar.gz &&
+     cd Volna-0.2.1-linux-x86_64
    ```
 
 3. Запусти плеер. Без аргументов он ищет музыку в `~/Music`; для другого каталога подставь его путь:
@@ -61,7 +61,7 @@
 - **Missing** означает отсутствие совпадения. **Ctrl+D** импортирует локальный оригинал из стандартной папки Luna в XDG, обычно `~/.local/share/luna-mod/Downloads`. Чтобы выбрать другой архив, укажи абсолютный путь в `VOLNA_LUNA_DIR`. Volna копирует выбранный файл в первую музыкальную папку, проверяет копию через `flac -t` и публикует её под исходным именем, если оно свободно. Нужна поддержка жёстких ссылок в целевой папке. Оригинальные теги сохраняются.
 - **Ctrl+E** проверяет локальные совпадения по ID и создаёт `playlist.m3u8` и `report.tsv` внутри отдельной папки в `${XDG_DATA_HOME:-$HOME/.local/share}/volna/yandex/`. Порядок и повторы сохраняются. Проверка большого плейлиста выполняется в фоне и может занять время.
 
-Для проверки и импорта нужен пакет `flac`. Проверка подтверждает целостность потока, а сведения о происхождении берутся из тегов. Интеграция с Яндексом использует публичные метаданные. Аудио для импорта поступает из локальной папки.
+Для проверки и импорта нужен пакет `flac`. Проверка подтверждает целостность потока, а сведения о происхождении берутся из тегов. Каталог использует публичные метаданные Яндекса; импорт берёт аудио из локальной папки, а **Ctrl+W** скачивает трек напрямую из Яндекса (см. ниже).
 
 ```sh
 VOLNA_LUNA_DIR="$HOME/.local/share/luna-mod/Downloads" ./target/release/volna "$HOME/Music/Lossless"
@@ -69,13 +69,14 @@ VOLNA_LUNA_DIR="$HOME/.local/share/luna-mod/Downloads" ./target/release/volna "$
 
 **Ctrl+W** в каталоге скачивает выбранный трек напрямую из Яндекс Музыки в оригинальном качестве. Режим строгий: если Яндекс предложит только сжатую превью-версию, Volna сообщит об ошибке, а не тихо понизит качество. Звук всегда берётся как исходный FLAC: запрос подписан HMAC-SHA256 как у десктопного клиента, поток расшифровывается AES-CTR, зеркальные ссылки перебираются по очереди (только `https`-хосты Яндекса, не более 128 МиБ на трек).
 
-Для загрузки нужен OAuth-токен вошедшего аккаунта. Проще всего извлечь его из локального хранилища Luna Mod:
+Для загрузки нужен OAuth-токен вошедшего аккаунта Яндекс Музыки. Хелпер извлекает его из локального хранилища Luna Mod или любого Chromium-браузера (Chrome, Chromium, Brave, Edge, Vivaldi), где выполнен вход на music.yandex.ru:
 
 ```sh
-bash packaging/extract-yandex-token.sh
+./extract-yandex-token.sh               # из распакованного релизного архива
+bash packaging/extract-yandex-token.sh  # из исходников
 ```
 
-Скрипт только читает leveldb Luna и сохраняет токен в `${XDG_CONFIG_HOME:-$HOME/.config}/volna/yandex_token` с правами `0600`; другой путь к базе можно передать аргументом, перезапись — флагом `--force`. Альтернатива — переменная окружения `VOLNA_YANDEX_TOKEN`. Если токен протух, войди в Яндекс в Luna заново и повтори извлечение: Volna сообщит об отказе `401/403`.
+Скрипт только читает leveldb и сохраняет токен в `${XDG_CONFIG_HOME:-$HOME/.config}/volna/yandex_token` с правами `0600`; свой путь к базе можно передать аргументом, перезапись — флагом `--force`. Альтернатива — переменная окружения `VOLNA_YANDEX_TOKEN`. Если токен протух, войди в Яндекс заново (в Luna или в браузере) и повтори извлечение: Volna сообщит об отказе `401/403`.
 
 Файл сохраняется как `Исполнитель — Название.flac`; при конфликте имён добавляется суффикс `[id]`. Папка загрузок — `soulseek_download_dir`, если она лежит внутри музыкальной библиотеки, иначе первая музыкальная папка; после записи Volna пересканирует библиотеку. Теги совпадают с тегами Luna (`encoded_by` — `Volna`, в `comment` — `Luna track ID: <id>; source: original`), поэтому трек сразу определяется в каталоге как **Local ID**. Ход загрузки виден в **F8** (байты получено) и в тостах по завершении. Нужны `curl`, `ffmpeg` и `flac`. Загрузка строго по действию пользователя: только Ctrl+W, фоновых сетевых запросов к аудио нет.
 
@@ -158,7 +159,7 @@ cargo clippy --locked --all-targets -- -D warnings
 
 Volna is a Linux terminal player for **your own local music**. Browse albums, search tracks, build a queue, or switch to Focus with synchronized lyrics and a live spectrum. It uses mpv for playback; no account or server is required.
 
-1. Install **mpv**, then download the [Linux x86_64 preview and SHA256SUMS.txt](https://github.com/wiseakk/Volna/releases/tag/v0.2.0). The binary needs glibc **2.43+**; on older systems build from source with Rust 1.89+ and `cargo build --release --locked`.
+1. Install **mpv**, then download the [Linux x86_64 release and SHA256SUMS.txt](https://github.com/wiseakk/Volna/releases/tag/v0.2.1). The binary needs glibc **2.43+**; on older systems build from source with Rust 1.89+ and `cargo build --release --locked`.
 2. Run `sha256sum -c SHA256SUMS.txt` next to the archive. If it passes, extract the archive and run `./volna "$HOME/Music"` inside the extracted folder. Run `./install.sh` there for a user-local app launcher.
 3. **Enter** plays the selection, **/** searches, **f** opens Focus, **v** changes the visualizer, and **?** shows all controls. The visualizer needs a local PipeWire-Pulse output monitor, `pactl`, `parec` and GNU `timeout`; inline art needs a Kitty-graphics-compatible terminal.
 4. Artwork and lyrics are checked locally first. Online metadata lookups are on by default; turn them off at **Settings → Online covers & lyrics**, or set `online = false` in the config before first launch for offline use.

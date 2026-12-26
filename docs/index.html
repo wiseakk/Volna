@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Volna — музыкальный плеер, который живёт в терминале</title>
+<meta name="description" content="Volna: музыкальный плеер для Linux в терминале. Локальная библиотека, Focus с обложками и текстами, живой визуализатор, каталог Яндекс Музыки с загрузками и экспериментальный Soulseek.">
+<style>
+  :root {
+    --bg: #0b0f1c;
+    --panel: #12172a;
+    --border: #394361;
+    --text: #e6edf3;
+    --muted: #9aa7c7;
+    --mint: #92eacb;
+    --blue: #698cfa;
+    --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  a { color: var(--mint); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav { display: flex; align-items: center; gap: 20px; padding: 12px 0; }
+  .nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); }
+  .nav .brand:hover { text-decoration: none; }
+  .nav .brand img { width: 30px; height: 30px; border-radius: 8px; }
+  .nav nav { margin-left: auto; display: flex; gap: 18px; font-size: 15px; }
+  .nav nav a { color: var(--muted); }
+  .nav nav a:hover { color: var(--text); text-decoration: none; }
+
+  .hero { padding: 72px 0 40px; text-align: center; }
+  .hero h1 {
+    margin: 0 0 8px; font-size: 52px; letter-spacing: -1px;
+    background: linear-gradient(90deg, var(--mint), var(--blue));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .hero .tagline { font-size: 21px; color: var(--text); margin: 0 0 6px; }
+  .hero .sub { color: var(--muted); max-width: 640px; margin: 0 auto 28px; }
+  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-bottom: 40px; }
+  .btn {
+    display: inline-block; padding: 11px 22px; border-radius: 10px;
+    font-weight: 600; font-size: 15px;
+  }
+  .btn:hover { text-decoration: none; filter: brightness(1.1); }
+  .btn.primary { background: linear-gradient(90deg, var(--mint), var(--blue)); color: #0b0f1c; }
+  .btn.ghost { border: 1px solid var(--border); color: var(--text); }
+  .shot {
+    max-width: 900px; margin: 0 auto; border: 1px solid var(--border);
+    border-radius: 14px; box-shadow: 0 24px 60px rgb(0 0 0 / 0.45);
+  }
+  .shot img { display: block; width: 100%; border-radius: 13px; }
+
+  .wave { display: block; margin: 48px auto 0; opacity: 0.7; }
+
+  section { padding: 56px 0 8px; }
+  h2 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.5px; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 680px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 20px 22px;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 17px; }
+  .card h3 .key { font-family: var(--mono); font-size: 13px; color: var(--mint); }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .card .tag {
+    display: inline-block; margin-top: 12px; font-size: 12px; font-family: var(--mono);
+    color: var(--blue); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px;
+  }
+
+  .steps { counter-reset: step; list-style: none; padding: 0; margin: 0 0 8px; }
+  .steps li { counter-increment: step; margin: 0 0 14px; padding-left: 40px; position: relative; }
+  .steps li::before {
+    content: counter(step); position: absolute; left: 0; top: 1px;
+    width: 26px; height: 26px; border-radius: 50%; text-align: center; line-height: 26px;
+    font-family: var(--mono); font-size: 14px; color: #0b0f1c;
+    background: linear-gradient(135deg, var(--mint), var(--blue));
+  }
+  pre {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13.5px;
+    color: var(--text);
+  }
+  pre .c { color: var(--muted); }
+
+  .req { color: var(--muted); font-size: 14px; margin-top: 18px; }
+  .req code { font-family: var(--mono); color: var(--text); }
+
+  footer {
+    margin-top: 64px; padding: 28px 0 40px; border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 14px; display: flex; gap: 18px; flex-wrap: wrap;
+  }
+  footer a { color: var(--muted); }
+  footer a:hover { color: var(--text); }
+
+  @media (max-width: 640px) {
+    .hero h1 { font-size: 38px; }
+    .hero .tagline { font-size: 18px; }
+    .nav nav { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#"><img src="volna-mark.svg" alt="">Volna</a>
+    <nav>
+      <a href="#features">Возможности</a>
+      <a href="#start">Запуск</a>
+      <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
+      <a href="https://github.com/wiseakk/Volna">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <div class="hero">
+    <h1>Volna</h1>
+    <p class="tagline">Музыкальный плеер, который живёт в терминале</p>
+    <p class="sub">Дай ему папку с музыкой: Volna соберёт библиотеку, разложит её по альбомам и
+      исполнителям и запустит выбранный трек через mpv. Для библиотеки аккаунт, подписка и сервер
+      не нужны.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/wiseakk/Volna/releases/latest">Скачать для Linux x86_64</a>
+      <a class="btn ghost" href="https://github.com/wiseakk/Volna#volna">Читать README</a>
+    </div>
+    <div class="shot"><img src="volna-library.png" alt="Библиотека Volna в терминале: список треков с обложками"></div>
+  </div>
+
+  <svg class="wave" width="220" height="40" viewBox="0 0 128 24" aria-hidden="true">
+    <defs>
+      <linearGradient id="tide" x1="0" x2="1" y1="0" y2="1">
+        <stop stop-color="#92eacb"/><stop offset="1" stop-color="#698cfa"/>
+      </linearGradient>
+    </defs>
+    <path d="M4 16C20 16 22 4 38 4c14 0 14 12 28 12 11 0 15-6 21-6 8 0 10 6 22 6"
+          fill="none" stroke="url(#tide)" stroke-linecap="round" stroke-width="3"/>
+  </svg>
+
+  <section id="features">
+    <h2>Что внутри</h2>
+    <p class="lede">Ядро — локальная библиотека и быстрый плеер. Всё сетевое включается по желанию
+      и работает только по твоему действию.</p>
+    <div class="grid">
+      <div class="card">
+        <h3>Библиотека и Focus <span class="key">f</span></h3>
+        <p>Альбомы, исполнители, треки, поиск, очередь и избранное. Focus показывает обложку,
+          текст с таймкодами и управление, окрашивая экран в цвета обложки.</p>
+      </div>
+      <div class="card">
+        <h3>Живой визуализатор <span class="key">v</span></h3>
+        <p>Столбцы, цельная волна или движущиеся символы из звука выхода PipeWire-Pulse.
+          Работает поверх любого терминала с поддержкой Kitty Graphics Protocol.</p>
+      </div>
+      <div class="card">
+        <h3>Crate Mix и Моя волна <span class="key">R · W</span></h3>
+        <p>Случайная подборка из всей библиотеки и рекомендации по звёздам. Полностью локально,
+          без сети и внешнего ИИ.</p>
+        <span class="tag">экспериментально</span>
+      </div>
+      <div class="card">
+        <h3>Каталог Яндекс Музыки <span class="key">F7</span></h3>
+        <p>Поиск по названию или ссылке, сверка с библиотекой по тегам. <b>Ctrl+W</b> скачивает
+          трек в оригинальном FLAC: расшифровка на месте, теги как у Luna, проверка
+          <code>flac -t</code> перед публикацией.</p>
+        <span class="tag">нужен OAuth-токен</span>
+      </div>
+      <div class="card">
+        <h3>Soulseek <span class="key">F6</span></h3>
+        <p>Поиск треков и альбомов через встроенный slskd, загрузка в папку библиотеки,
+          ход передачи в окне. API слушает только loopback.</p>
+        <span class="tag">экспериментально</span>
+      </div>
+      <div class="card">
+        <h3>Обложки и тексты</h3>
+        <p>Локальные cover.jpg/png и .lrc/.txt рядом с треком или встроенные в теги.
+          Онлайн-поиск можно выключить одним переключателем.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="start">
+    <h2>Первый запуск</h2>
+    <p class="lede">Готовая сборка — Linux x86_64, glibc 2.43+. Нужен mpv в PATH.</p>
+    <ol class="steps">
+      <li>Скачай <b>Volna-0.2.1-linux-x86_64.tar.gz</b> и <b>SHA256SUMS.txt</b>
+        со <a href="https://github.com/wiseakk/Volna/releases/latest">страницы релиза</a> в одну папку.</li>
+      <li>Проверь сумму и распакуй архив:
+        <pre>sha256sum -c SHA256SUMS.txt &amp;&amp;
+tar -xzf Volna-0.2.1-linux-x86_64.tar.gz
+cd Volna-0.2.1-linux-x86_64</pre></li>
+      <li>Запусти плеер и выбери трек стрелками, <b>Enter</b> — воспроизведение:
+        <pre>./volna "$HOME/Music"</pre>
+        Для ярлыка в меню приложений запусти <code>./install.sh</code> без sudo.</li>
+    </ol>
+    <p class="req">Загрузки и импорт: <code>curl</code>, <code>ffmpeg</code>, <code>flac</code>.
+      Токен Яндекса извлекает <code>extract-yandex-token.sh</code> из хранилища Luna Mod
+      или Chromium-браузера. Сборка из исходников: Rust 1.89+, <code>cargo build --release --locked</code>.</p>
+  </section>
+
+  <footer>
+    <span>Volna 0.2.1</span>
+    <a href="https://github.com/wiseakk/Volna">GitHub</a>
+    <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
+    <a href="https://github.com/wiseakk/Volna#readme">README</a>
+  </footer>
+
+</div>
+
+</body>
+</html>
