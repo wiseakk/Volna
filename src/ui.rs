@@ -4670,6 +4670,7 @@ fn dim_color(color: Color, factor: f32) -> Color {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_folder_input(
     buf: &mut Buffer,
     area: Rect,
@@ -5091,10 +5092,7 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
                 progress.total_bytes as f64 / 1_048_576.0
             );
             if progress.speed > 0.0 {
-                line.push_str(&format!(
-                    " · {:.1} MiB/s",
-                    progress.speed / 1_048_576.0
-                ));
+                line.push_str(&format!(" · {:.1} MiB/s", progress.speed / 1_048_576.0));
             }
             if state.refused > 0 {
                 line.push_str(&format!(" · {} refused", state.refused));
@@ -6378,11 +6376,7 @@ mod tests {
         ));
         let music = base.join("music");
         std::fs::create_dir_all(&music).unwrap();
-        let paths = Paths::with_base(
-            base.join("config"),
-            base.join("cache"),
-            base.join("data"),
-        );
+        let paths = Paths::with_base(base.join("config"), base.join("cache"), base.join("data"));
         let (tx, rx) = channel();
         let app = App::new(paths, Config::default(), Some(vec![music]), false, tx);
         wait_for_scan(&rx);
