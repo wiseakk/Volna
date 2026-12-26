@@ -262,6 +262,185 @@ pub fn is_flac(hit: &Hit) -> bool {
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("flac"))
 }
 
+/// Which result list the modal shows; Ctrl+T switches between them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchTab {
+    /// Individual files from every peer.
+    #[default]
+    Tracks,
+    /// Folders grouped into albums across every peer.
+    Albums,
+}
+
+impl SearchTab {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Tracks => Self::Albums,
+            Self::Albums => Self::Tracks,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tracks => "Tracks",
+            Self::Albums => "Albums",
+        }
+    }
+}
+
+/// One row of the Albums tab: every peer's copy of the same artist+album
+/// folder, reduced to the best single peer to download from.
+#[derive(Clone, Debug)]
+pub struct Album {
+    /// Artist of the best copy's folder; may be empty for odd layouts.
+    pub artist: String,
+    /// Album folder name of the best copy; empty when the share has no
+    /// album-level folder.
+    pub album: String,
+    /// Peer whose copy Volna would download from.
+    pub username: String,
+    /// Folder part of the remote path of the best copy.
+    pub dir: String,
+    /// That peer's matching files sorted by path; the download list.
+    pub files: Vec<(String, u64)>,
+    /// Total size of that peer's copy.
+    pub size: u64,
+    /// Fastest upload speed any peer reported for this album.
+    pub speed: u64,
+    /// True when the best peer reported a free upload slot.
+    pub free_slot: bool,
+    /// Distinct peers sharing this album.
+    pub peers: usize,
+}
+
+/// One peer's folders of albums: (username, dir) -> member hits.
+type AlbumCopies<'a> = std::collections::BTreeMap<(String, String), Vec<&'a Hit>>;
+
+/// Groups the filtered hits into album rows. Hits sharing an artist+album
+/// (case-insensitive) merge across peers; each album downloads from the
+/// peer whose copy of that folder is fullest, then fastest, then free.
+/// Flat shares (no folder) never form albums.
+pub fn albums(hits: &[Hit], flac_only: bool, sort: SortMode) -> Arc<[Album]> {
+    use std::collections::{BTreeMap, BTreeSet};
+    // album key -> peer folders -> member hits
+    let mut buckets: BTreeMap<(String, String), AlbumCopies<'_>> = BTreeMap::new();
+    for hit in hits {
+        if hit.dir.is_empty() || (flac_only && !is_flac(hit)) {
+            continue;
+        }
+        buckets
+            .entry((hit.artist.to_lowercase(), hit.album.to_lowercase()))
+            .or_default()
+            .entry((hit.username.clone(), hit.dir.clone()))
+            .or_default()
+            .push(hit);
+    }
+    // One peer's copy of one album folder.
+    struct Candidate {
+        username: String,
+        dir: String,
+        files: Vec<(String, u64)>,
+        speed: u64,
+        free_slot: bool,
+        size: u64,
+        artist: String,
+        album: String,
+    }
+    let mut rows: Vec<Album> = Vec::with_capacity(buckets.len());
+    for candidates in buckets.values() {
+        let mut peers: BTreeSet<&str> = BTreeSet::new();
+        let mut speed = 0;
+        // (file count, speed, free slot) picks the fullest, fastest copy.
+        let mut best: Option<Candidate> = None;
+        for ((username, dir), members) in candidates {
+            peers.insert(username.as_str());
+            let candidate_speed = members.iter().map(|hit| hit.speed).max().unwrap_or(0);
+            speed = speed.max(candidate_speed);
+            let free_slot = members.iter().any(|hit| hit.free_slot);
+            let mut files: Vec<(String, u64)> = Vec::new();
+            for hit in members {
+                if !files.iter().any(|(remote, _)| remote == &hit.remote) {
+                    files.push((hit.remote.clone(), hit.size));
+                }
+            }
+            files.sort_by(|a, b| a.0.cmp(&b.0));
+            let size: u64 = files.iter().map(|(_, size)| *size).sum();
+            // Buckets always hold at least one hit; the guard is belt-and-braces.
+            let Some(first) = members.first() else {
+                continue;
+            };
+            let candidate = Candidate {
+                username: username.clone(),
+                dir: dir.clone(),
+                files,
+                speed: candidate_speed,
+                free_slot,
+                size,
+                artist: first.artist.clone(),
+                album: first.album.clone(),
+            };
+            let better = match &best {
+                None => true,
+                Some(current) => {
+                    let score = (candidate.files.len(), candidate.speed, candidate.free_slot);
+                    let current_score = (current.files.len(), current.speed, current.free_slot);
+                    score > current_score
+                        || (score == current_score && candidate.username < current.username)
+                }
+            };
+            if better {
+                best = Some(candidate);
+            }
+        }
+        let Some(candidate) = best else {
+            continue;
+        };
+        rows.push(Album {
+            artist: candidate.artist,
+            album: candidate.album,
+            username: candidate.username,
+            dir: candidate.dir,
+            files: candidate.files,
+            size: candidate.size,
+            speed,
+            free_slot: candidate.free_slot,
+            peers: peers.len(),
+        });
+    }
+    match sort {
+        SortMode::Speed => rows.sort_by(|a, b| {
+            b.speed
+                .cmp(&a.speed)
+                .then(b.files.len().cmp(&a.files.len()))
+                .then(album_key(a).cmp(&album_key(b)))
+        }),
+        SortMode::Size => rows.sort_by(|a, b| {
+            b.size
+                .cmp(&a.size)
+                .then(b.files.len().cmp(&a.files.len()))
+                .then(album_key(a).cmp(&album_key(b)))
+        }),
+        SortMode::Name => {
+            rows.sort_by(|a, b| {
+                album_key(a)
+                    .cmp(&album_key(b))
+                    .then(a.artist.cmp(&b.artist))
+            });
+        }
+    }
+    rows.truncate(DISPLAY_LIMIT);
+    rows.into()
+}
+
+/// Case-insensitive "artist\u{1}album" tiebreak key for album rows.
+fn album_key(album: &Album) -> String {
+    format!(
+        "{}\u{1}{}",
+        album.artist.to_lowercase(),
+        album.album.to_lowercase()
+    )
+}
+
 /// Splits a remote path into its folder part plus the artist and album
 /// inferred from the trailing folder segments: `Artist/Album/track.ext`
 /// yields both, `Artist/track.ext` yields only the artist, flat shares
@@ -843,6 +1022,83 @@ mod tests {
             vec![("flat.flac".to_string(), 5)],
             "a flat share downloads just the selected file"
         );
+    }
+
+    #[test]
+    fn albums_merge_peers_pick_the_fullest_fastest_copy_and_skip_flat_shares() {
+        let hit = |username: &str, remote: &str, size: u64, speed: u64| Hit {
+            name: remote.rsplit(['/', '\\']).next().unwrap_or_default().into(),
+            artist: "Artist".into(),
+            title: "Track".into(),
+            album: "Album".into(),
+            dir: "Artist/Album".into(),
+            size,
+            speed,
+            free_slot: false,
+            remote: remote.into(),
+            username: username.into(),
+        };
+        let hits: Vec<Hit> = vec![
+            hit("slow peer", "Artist\\Album\\01 - One.flac", 10, 1000),
+            hit("slow peer", "Artist\\Album\\02 - Two.flac", 20, 1000),
+            hit("slow peer", "Artist\\Album\\03 - Three.mp3", 30, 1000),
+            hit("fast peer", "Artist/Album/01 - One.flac", 10, 5000),
+            hit("fast peer", "Artist/Album/02 - Two.flac", 20, 5000),
+            Hit {
+                name: "flat.flac".into(),
+                artist: String::new(),
+                title: "flat".into(),
+                album: String::new(),
+                dir: String::new(),
+                size: 5,
+                speed: 9000,
+                free_slot: false,
+                remote: "flat.flac".into(),
+                username: "flat peer".into(),
+            },
+            Hit {
+                name: "01 - Solo.flac".into(),
+                artist: "Solo".into(),
+                title: "Solo".into(),
+                album: String::new(),
+                dir: "Solo".into(),
+                size: 7,
+                speed: 2000,
+                free_slot: false,
+                remote: "Solo\\01 - Solo.flac".into(),
+                username: "solo peer".into(),
+            },
+        ];
+        // FLAC-only: the mp3 drops out; the two peers merge into one album
+        // and the fastest peer with the equal file count wins; flat shares
+        // never group.
+        let flac = albums(&hits, true, SortMode::Speed);
+        assert_eq!(flac.len(), 2, "the flat share forms no album");
+        assert_eq!(flac[0].username, "fast peer", "speed sort first");
+        assert_eq!(flac[0].peers, 2, "both peers share the album");
+        assert_eq!(flac[0].speed, 5000, "fastest peer speed wins");
+        assert_eq!(
+            flac[0].files,
+            vec![
+                ("Artist/Album/01 - One.flac".to_string(), 10),
+                ("Artist/Album/02 - Two.flac".to_string(), 20),
+            ]
+        );
+        assert_eq!(flac[0].size, 30);
+        assert_eq!(flac[1].artist, "Solo");
+        assert!(flac[1].album.is_empty());
+        // All audio: the slow peer's copy is fuller (3 files) and wins the
+        // download even though the fast peer is quicker.
+        let all = albums(&hits, false, SortMode::Speed);
+        assert_eq!(all[0].username, "slow peer", "fullest copy wins");
+        assert_eq!(all[0].files.len(), 3);
+        assert_eq!(all[0].speed, 5000, "speed column keeps the fastest peer");
+        // Name sort orders the albums alphabetically.
+        let by_name = albums(&hits, true, SortMode::Name);
+        assert_eq!(by_name[0].artist, "Artist");
+        assert_eq!(by_name[1].artist, "Solo");
+        // An empty result list yields no rows.
+        assert!(albums(&[], true, SortMode::Speed).is_empty());
     }
 
     #[test]
