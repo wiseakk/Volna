@@ -173,7 +173,7 @@ pub fn connect(
         .create(&runtime)
         .map_err(|_| "Could not prepare the companion runtime")?;
     // slskd refuses to start when a download directory is missing, and its
-    // defaults live inside the volatile runtime folder that Drop removes.
+    // defaults live inside the ephemeral runtime folder that Drop removes.
     let incomplete = download_dir.join("incomplete");
     fs::create_dir_all(download_dir).map_err(|_| "Could not prepare the download folder")?;
     fs::create_dir_all(&incomplete).map_err(|_| "Could not prepare the download folder")?;
@@ -193,10 +193,14 @@ pub fn connect(
         .env("SLSKD_SLSK_LISTEN_PORT", peer_port.to_string())
         .env("SLSKD_SLSK_DNET_NO_CHILDREN", "true")
         .env("SLSKD_NO_HTTPS", "true")
-        .env("SLSKD_NO_SHARE_SCAN", "true")
         .env("SLSKD_NO_CONFIG_WATCH", "true")
         .env("SLSKD_NO_VERSION_CHECK", "true")
-        .env("SLSKD_VOLATILE", "true")
+        // The share scan stays on with no paths configured: it only creates
+        // the empty in-memory index, which keeps slskd from failing a query
+        // per incoming search. Volatility stays off as well; 0.26.2 hands
+        // every pooled connection a private in-memory database and drops
+        // tables under concurrent load (slskd#1554). The file-backed
+        // databases live in the runtime folder and vanish with it on Drop.
         .env("SLSKD_DOWNLOADS_DIR", download_dir)
         .env("SLSKD_INCOMPLETE_DIR", &incomplete)
         .env("SLSKD_USERNAME", "volna-local")
