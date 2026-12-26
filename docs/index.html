@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Volna — музыкальный плеер, который живёт в терминале</title>
 <meta name="description" content="Volna: музыкальный плеер для Linux в терминале. Локальная библиотека, Focus с обложками и текстами, живой визуализатор, каталог Яндекс Музыки с загрузками и экспериментальный Soulseek.">
+<meta name="theme-color" content="#0b0f1c">
+<meta property="og:title" content="Volna — музыкальный плеер в терминале">
+<meta property="og:description" content="Локальная библиотека, Focus, визуализатор, загрузки из каталога Яндекс Музыки и Soulseek. Linux x86_64.">
+<meta property="og:image" content="https://wiseakk.github.io/Volna/volna-library.png">
 <style>
   :root {
     --bg: #0b0f1c;
@@ -23,105 +27,207 @@
     background: var(--bg);
     color: var(--text);
     font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow-x: hidden;
   }
   a { color: var(--mint); text-decoration: none; }
   a:hover { text-decoration: underline; }
   .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
 
+  /* scroll progress */
+  #progress {
+    position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 30;
+    background: linear-gradient(90deg, var(--mint), var(--blue));
+    transform-origin: left; transform: scaleX(0);
+  }
+
   header {
-    position: sticky; top: 0; z-index: 10;
-    background: color-mix(in srgb, var(--bg) 88%, transparent);
-    backdrop-filter: blur(8px);
+    position: sticky; top: 0; z-index: 20;
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--border);
   }
   .nav { display: flex; align-items: center; gap: 20px; padding: 12px 0; }
   .nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); }
   .nav .brand:hover { text-decoration: none; }
-  .nav .brand img { width: 30px; height: 30px; border-radius: 8px; }
+  .nav .brand img { width: 30px; height: 30px; border-radius: 8px; transition: transform .4s; }
+  .nav .brand:hover img { transform: rotate(-8deg) scale(1.08); }
   .nav nav { margin-left: auto; display: flex; gap: 18px; font-size: 15px; }
-  .nav nav a { color: var(--muted); }
-  .nav nav a:hover { color: var(--text); text-decoration: none; }
-
-  .hero { padding: 72px 0 40px; text-align: center; }
-  .hero h1 {
-    margin: 0 0 8px; font-size: 52px; letter-spacing: -1px;
+  .nav nav a { color: var(--muted); position: relative; }
+  .nav nav a::after {
+    content: ""; position: absolute; left: 0; bottom: -4px; width: 100%; height: 2px;
     background: linear-gradient(90deg, var(--mint), var(--blue));
+    transform: scaleX(0); transform-origin: left; transition: transform .25s;
+  }
+  .nav nav a:hover { color: var(--text); text-decoration: none; }
+  .nav nav a:hover::after { transform: scaleX(1); }
+
+  /* hero */
+  .hero { position: relative; padding: 84px 0 30px; text-align: center; }
+  .aurora { position: absolute; inset: -40% 0 0; overflow: hidden; pointer-events: none; z-index: -1; }
+  .blob { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .3; animation: drift 20s ease-in-out infinite alternate; }
+  .blob.b1 { width: 440px; height: 440px; background: var(--mint); top: 4%; left: -6%; }
+  .blob.b2 { width: 540px; height: 540px; background: var(--blue); top: 0; right: -10%; animation-delay: -7s; }
+  .blob.b3 { width: 320px; height: 320px; background: #43307a; bottom: 6%; left: 34%; animation-delay: -13s; }
+  @keyframes drift {
+    from { transform: translate(0, 0) scale(1); }
+    to { transform: translate(46px, -34px) scale(1.18); }
+  }
+  .hero h1 {
+    margin: 0 0 8px; font-size: 56px; letter-spacing: -1px;
+    background: linear-gradient(90deg, var(--mint), var(--blue), var(--mint));
+    background-size: 220% 100%;
+    animation: shine 7s linear infinite;
     -webkit-background-clip: text; background-clip: text; color: transparent;
   }
-  .hero .tagline { font-size: 21px; color: var(--text); margin: 0 0 6px; }
+  @keyframes shine { to { background-position: 220% 0; } }
+  .hero .tagline { font-size: 21px; margin: 0 0 6px; }
   .hero .sub { color: var(--muted); max-width: 640px; margin: 0 auto 28px; }
-  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-bottom: 40px; }
+  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-bottom: 10px; }
   .btn {
     display: inline-block; padding: 11px 22px; border-radius: 10px;
-    font-weight: 600; font-size: 15px;
+    font-weight: 600; font-size: 15px; transition: box-shadow .25s, transform .25s, border-color .25s, color .25s;
   }
-  .btn:hover { text-decoration: none; filter: brightness(1.1); }
+  .btn:hover { text-decoration: none; transform: translateY(-2px); }
   .btn.primary { background: linear-gradient(90deg, var(--mint), var(--blue)); color: #0b0f1c; }
+  .btn.primary:hover { box-shadow: 0 6px 30px rgb(146 234 203 / .35); }
   .btn.ghost { border: 1px solid var(--border); color: var(--text); }
-  .shot {
-    max-width: 900px; margin: 0 auto; border: 1px solid var(--border);
-    border-radius: 14px; box-shadow: 0 24px 60px rgb(0 0 0 / 0.45);
+  .btn.ghost:hover { border-color: var(--mint); color: var(--mint); }
+
+  /* animated tide wave */
+  .tide { display: block; width: 100%; height: 96px; margin-top: 34px; }
+  .tide g { animation: tide-slide 16s linear infinite; }
+  .tide g.slow { animation-duration: 27s; }
+  @keyframes tide-slide { to { transform: translateX(-1440px); } }
+
+  /* terminal mockup */
+  .term {
+    max-width: 730px; margin: 30px auto 0; text-align: left;
+    background: #0d1220; border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 30px 70px rgb(0 0 0 / .5), 0 0 46px rgb(105 140 250 / .09);
   }
-  .shot img { display: block; width: 100%; border-radius: 13px; }
+  .term-bar { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .dot { width: 11px; height: 11px; border-radius: 50%; }
+  .dot.r { background: #ff5f57; } .dot.y { background: #febc2e; } .dot.g { background: #28c840; }
+  .term-title { margin-left: 10px; font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+  .term-body { padding: 16px 18px 14px; font-family: var(--mono); font-size: 13.5px; line-height: 1.75; }
+  .t-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .dim { color: var(--muted); }
+  .sel { color: var(--mint); }
+  .ok { color: var(--blue); }
+  .cursor { animation: blink 1.05s steps(1) infinite; color: var(--mint); }
+  @keyframes blink { 50% { opacity: 0; } }
+  .term-progress { height: 6px; background: #1c2440; border-radius: 3px; margin: 12px 0 6px; overflow: hidden; }
+  .term-progress span {
+    display: block; height: 100%; border-radius: 3px;
+    background: linear-gradient(90deg, var(--mint), var(--blue));
+    animation: fill 9s ease-in-out infinite alternate;
+  }
+  @keyframes fill { from { width: 7%; } to { width: 93%; } }
 
-  .wave { display: block; margin: 48px auto 0; opacity: 0.7; }
+  /* equalizer */
+  .eq { display: flex; gap: 4px; align-items: flex-end; }
+  .eq.strip { height: 64px; max-width: 880px; margin: 54px auto; padding: 0 8px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  }
+  .eq.small { height: 34px; margin-top: 12px; opacity: .85; }
+  .eq span {
+    flex: 1; height: 62%; border-radius: 2px 2px 0 0; transform-origin: bottom;
+    background: linear-gradient(to top, var(--blue), var(--mint));
+    animation: bounce 1s ease-in-out infinite alternate;
+  }
+  @keyframes bounce { from { transform: scaleY(.22); } to { transform: scaleY(1); } }
 
-  section { padding: 56px 0 8px; }
+  /* sections */
+  section { padding: 40px 0 8px; }
   h2 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.5px; }
   .lede { color: var(--muted); margin: 0 0 28px; max-width: 680px; }
+
+  .reveal { opacity: 0; transform: translateY(20px); transition: opacity .6s ease, transform .6s ease; }
+  .reveal.visible { opacity: 1; transform: none; }
 
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
   .card {
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-    padding: 20px 22px;
+    padding: 20px 22px; transition: transform .25s, border-color .25s, box-shadow .25s;
+  }
+  .card:hover {
+    transform: translateY(-5px); border-color: #5a6b96;
+    box-shadow: 0 16px 36px rgb(0 0 0 / .38), 0 0 0 1px rgb(146 234 203 / .12);
   }
   .card h3 { margin: 0 0 8px; font-size: 17px; }
-  .card h3 .key { font-family: var(--mono); font-size: 13px; color: var(--mint); }
+  .card h3 .key { font-family: var(--mono); font-size: 13px; color: var(--mint); transition: text-shadow .25s; }
+  .card:hover h3 .key { text-shadow: 0 0 12px rgb(146 234 203 / .6); }
   .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
   .card .tag {
     display: inline-block; margin-top: 12px; font-size: 12px; font-family: var(--mono);
     color: var(--blue); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px;
   }
 
+  /* gallery */
+  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .g-card { margin: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; transition: transform .3s, box-shadow .3s; }
+  .g-card:hover { transform: translateY(-6px) scale(1.012); box-shadow: 0 20px 44px rgb(0 0 0 / .45); }
+  .g-card img { display: block; width: 100%; }
+  .g-card figcaption { padding: 10px 14px; font-size: 13.5px; color: var(--muted); }
+
+  /* steps */
   .steps { counter-reset: step; list-style: none; padding: 0; margin: 0 0 8px; }
-  .steps li { counter-increment: step; margin: 0 0 14px; padding-left: 40px; position: relative; }
+  .steps li { counter-increment: step; margin: 0 0 16px; padding-left: 40px; position: relative; }
   .steps li::before {
     content: counter(step); position: absolute; left: 0; top: 1px;
     width: 26px; height: 26px; border-radius: 50%; text-align: center; line-height: 26px;
     font-family: var(--mono); font-size: 14px; color: #0b0f1c;
     background: linear-gradient(135deg, var(--mint), var(--blue));
   }
+  .code { position: relative; }
   pre {
     background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
     padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13.5px;
-    color: var(--text);
+    color: var(--text); margin: 8px 0 0;
   }
-  pre .c { color: var(--muted); }
+  .copy {
+    position: absolute; top: 8px; right: 8px; padding: 3px 10px; cursor: pointer;
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+    background: #0d1220; border: 1px solid var(--border); border-radius: 6px;
+    transition: color .2s, border-color .2s;
+  }
+  .copy:hover { color: var(--mint); border-color: var(--mint); }
 
   .req { color: var(--muted); font-size: 14px; margin-top: 18px; }
   .req code { font-family: var(--mono); color: var(--text); }
 
-  footer {
-    margin-top: 64px; padding: 28px 0 40px; border-top: 1px solid var(--border);
-    color: var(--muted); font-size: 14px; display: flex; gap: 18px; flex-wrap: wrap;
-  }
-  footer a { color: var(--muted); }
-  footer a:hover { color: var(--text); }
+  footer { margin-top: 56px; border-top: 1px solid var(--border); }
+  .foot-inner { padding: 24px 0 40px; color: var(--muted); font-size: 14px; display: flex; gap: 18px; flex-wrap: wrap; }
+  .foot-inner a { color: var(--muted); }
+  .foot-inner a:hover { color: var(--text); }
 
   @media (max-width: 640px) {
-    .hero h1 { font-size: 38px; }
+    .hero h1 { font-size: 40px; }
     .hero .tagline { font-size: 18px; }
     .nav nav { display: none; }
+    .term-body { font-size: 12px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal { opacity: 1; transform: none; }
+    .eq span { height: 55%; }
+    .term-progress span { width: 60%; }
   }
 </style>
 </head>
 <body>
+
+<div id="progress" aria-hidden="true"></div>
 
 <header>
   <div class="wrap nav">
     <a class="brand" href="#"><img src="volna-mark.svg" alt="">Volna</a>
     <nav>
       <a href="#features">Возможности</a>
+      <a href="#gallery">Скриншоты</a>
       <a href="#start">Запуск</a>
       <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
       <a href="https://github.com/wiseakk/Volna">GitHub</a>
@@ -132,6 +238,11 @@
 <div class="wrap">
 
   <div class="hero">
+    <div class="aurora" aria-hidden="true">
+      <div class="blob b1"></div>
+      <div class="blob b2"></div>
+      <div class="blob b3"></div>
+    </div>
     <h1>Volna</h1>
     <p class="tagline">Музыкальный плеер, который живёт в терминале</p>
     <p class="sub">Дай ему папку с музыкой: Volna соберёт библиотеку, разложит её по альбомам и
@@ -139,56 +250,80 @@
       не нужны.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/wiseakk/Volna/releases/latest">Скачать для Linux x86_64</a>
-      <a class="btn ghost" href="https://github.com/wiseakk/Volna#volna">Читать README</a>
+      <a class="btn ghost" href="https://github.com/wiseakk/Volna#readme">Читать README</a>
     </div>
-    <div class="shot"><img src="volna-library.png" alt="Библиотека Volna в терминале: список треков с обложками"></div>
+
+    <div class="term reveal" aria-hidden="true">
+      <div class="term-bar">
+        <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+        <span class="term-title">volna — F7 · каталог Яндекс Музыки</span>
+      </div>
+      <div class="term-body">
+        <div class="t-line"><span class="dim">&gt;  search:</span> <span id="typed">empire state of mind</span><span class="cursor">▌</span></div>
+        <div class="t-line"> </div>
+        <div class="t-line sel">▸ <span class="dim">1</span>  Empire State Of Mind · Jay-Z, Alicia Keys · 2010   <span class="ok">Local ID</span></div>
+        <div class="t-line"><span class="dim">  2</span>  Empire State of Mind · Reindeer Rockers · 2009    <span class="dim">Possible</span></div>
+        <div class="t-line"><span class="dim">  3</span>  Sex &amp; The City · Carie · 2004                  <span class="dim">Missing</span></div>
+        <div class="term-progress"><span></span></div>
+        <div class="t-line dim">0:42 / 3:52 · FLAC 1411 kbps · Ctrl+W скачать · F8 передачи</div>
+        <div class="eq small"></div>
+      </div>
+    </div>
+
+    <svg class="tide" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="tideStroke" x1="0" x2="1" y1="0" y2="0">
+          <stop stop-color="#92eacb"/><stop offset="1" stop-color="#698cfa"/>
+        </linearGradient>
+      </defs>
+      <g class="slow">
+        <path fill="rgb(105 140 250 / .10)" stroke="none"
+          d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60 L2880 120 L0 120 Z"/>
+      </g>
+      <g>
+        <path fill="none" stroke="url(#tideStroke)" stroke-width="3" stroke-linecap="round"
+          d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60"/>
+      </g>
+    </svg>
   </div>
 
-  <svg class="wave" width="220" height="40" viewBox="0 0 128 24" aria-hidden="true">
-    <defs>
-      <linearGradient id="tide" x1="0" x2="1" y1="0" y2="1">
-        <stop stop-color="#92eacb"/><stop offset="1" stop-color="#698cfa"/>
-      </linearGradient>
-    </defs>
-    <path d="M4 16C20 16 22 4 38 4c14 0 14 12 28 12 11 0 15-6 21-6 8 0 10 6 22 6"
-          fill="none" stroke="url(#tide)" stroke-linecap="round" stroke-width="3"/>
-  </svg>
+  <div class="eq strip" aria-hidden="true"></div>
 
   <section id="features">
-    <h2>Что внутри</h2>
-    <p class="lede">Ядро — локальная библиотека и быстрый плеер. Всё сетевое включается по желанию
-      и работает только по твоему действию.</p>
+    <h2 class="reveal">Что внутри</h2>
+    <p class="lede reveal">Ядро — локальная библиотека и быстрый плеер. Всё сетевое включается по
+      желанию и работает только по твоему действию.</p>
     <div class="grid">
-      <div class="card">
+      <div class="card reveal">
         <h3>Библиотека и Focus <span class="key">f</span></h3>
         <p>Альбомы, исполнители, треки, поиск, очередь и избранное. Focus показывает обложку,
           текст с таймкодами и управление, окрашивая экран в цвета обложки.</p>
       </div>
-      <div class="card">
+      <div class="card reveal">
         <h3>Живой визуализатор <span class="key">v</span></h3>
         <p>Столбцы, цельная волна или движущиеся символы из звука выхода PipeWire-Pulse.
           Работает поверх любого терминала с поддержкой Kitty Graphics Protocol.</p>
       </div>
-      <div class="card">
+      <div class="card reveal">
         <h3>Crate Mix и Моя волна <span class="key">R · W</span></h3>
         <p>Случайная подборка из всей библиотеки и рекомендации по звёздам. Полностью локально,
           без сети и внешнего ИИ.</p>
         <span class="tag">экспериментально</span>
       </div>
-      <div class="card">
+      <div class="card reveal">
         <h3>Каталог Яндекс Музыки <span class="key">F7</span></h3>
         <p>Поиск по названию или ссылке, сверка с библиотекой по тегам. <b>Ctrl+W</b> скачивает
           трек в оригинальном FLAC: расшифровка на месте, теги как у Luna, проверка
           <code>flac -t</code> перед публикацией.</p>
         <span class="tag">нужен OAuth-токен</span>
       </div>
-      <div class="card">
+      <div class="card reveal">
         <h3>Soulseek <span class="key">F6</span></h3>
         <p>Поиск треков и альбомов через встроенный slskd, загрузка в папку библиотеки,
           ход передачи в окне. API слушает только loopback.</p>
         <span class="tag">экспериментально</span>
       </div>
-      <div class="card">
+      <div class="card reveal">
         <h3>Обложки и тексты</h3>
         <p>Локальные cover.jpg/png и .lrc/.txt рядом с треком или встроенные в теги.
           Онлайн-поиск можно выключить одним переключателем.</p>
@@ -196,33 +331,148 @@
     </div>
   </section>
 
+  <section id="gallery">
+    <h2 class="reveal">Скриншоты</h2>
+    <p class="lede reveal">Настоящие кадры из терминала: Kitty с поддержкой Kitty Graphics Protocol.</p>
+    <div class="gallery">
+      <figure class="g-card reveal">
+        <img src="volna-library.png" alt="Библиотека Volna: список треков с обложками" loading="lazy">
+        <figcaption>Библиотека: треки, поиск, сортировка</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-focus.png" alt="Режим Focus: обложка альбома и текст песни" loading="lazy">
+        <figcaption>Focus: обложка, текст с таймкодами, цвета альбома</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-crate-mix.png" alt="Crate Mix: случайная подборка из библиотеки" loading="lazy">
+        <figcaption>Crate Mix: случайная подборка без сети</figcaption>
+      </figure>
+    </div>
+  </section>
+
   <section id="start">
-    <h2>Первый запуск</h2>
-    <p class="lede">Готовая сборка — Linux x86_64, glibc 2.43+. Нужен mpv в PATH.</p>
-    <ol class="steps">
+    <h2 class="reveal">Первый запуск</h2>
+    <p class="lede reveal">Готовая сборка — Linux x86_64, glibc 2.43+. Нужен mpv в PATH.</p>
+    <ol class="steps reveal">
       <li>Скачай <b>Volna-0.2.1-linux-x86_64.tar.gz</b> и <b>SHA256SUMS.txt</b>
         со <a href="https://github.com/wiseakk/Volna/releases/latest">страницы релиза</a> в одну папку.</li>
       <li>Проверь сумму и распакуй архив:
-        <pre>sha256sum -c SHA256SUMS.txt &amp;&amp;
+        <div class="code"><pre>sha256sum -c SHA256SUMS.txt &amp;&amp;
 tar -xzf Volna-0.2.1-linux-x86_64.tar.gz
-cd Volna-0.2.1-linux-x86_64</pre></li>
+cd Volna-0.2.1-linux-x86_64</pre></div></li>
       <li>Запусти плеер и выбери трек стрелками, <b>Enter</b> — воспроизведение:
-        <pre>./volna "$HOME/Music"</pre>
+        <div class="code"><pre>./volna "$HOME/Music"</pre></div>
         Для ярлыка в меню приложений запусти <code>./install.sh</code> без sudo.</li>
     </ol>
-    <p class="req">Загрузки и импорт: <code>curl</code>, <code>ffmpeg</code>, <code>flac</code>.
+    <p class="req reveal">Загрузки и импорт: <code>curl</code>, <code>ffmpeg</code>, <code>flac</code>.
       Токен Яндекса извлекает <code>extract-yandex-token.sh</code> из хранилища Luna Mod
       или Chromium-браузера. Сборка из исходников: Rust 1.89+, <code>cargo build --release --locked</code>.</p>
   </section>
 
   <footer>
-    <span>Volna 0.2.1</span>
-    <a href="https://github.com/wiseakk/Volna">GitHub</a>
-    <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
-    <a href="https://github.com/wiseakk/Volna#readme">README</a>
+    <svg class="tide" viewBox="0 0 1440 120" preserveAspectRatio="none" style="height:44px; margin:0" aria-hidden="true">
+      <g>
+        <path fill="none" stroke="url(#tideStroke)" stroke-width="3" stroke-linecap="round" opacity=".55"
+          d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60"/>
+      </g>
+    </svg>
+    <div class="wrap foot-inner">
+      <span>Volna 0.2.1</span>
+      <a href="https://github.com/wiseakk/Volna">GitHub</a>
+      <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
+      <a href="https://github.com/wiseakk/Volna#readme">README</a>
+    </div>
   </footer>
 
 </div>
+
+<script>
+(function () {
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* scroll progress bar */
+  var progress = document.getElementById("progress");
+  function onScroll() {
+    var h = document.documentElement;
+    var max = h.scrollHeight - h.clientHeight;
+    progress.style.transform = "scaleX(" + (max > 0 ? h.scrollTop / max : 0) + ")";
+  }
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  /* reveal on scroll */
+  if ("IntersectionObserver" in window && !reduced) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("visible");
+          io.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12 });
+    document.querySelectorAll(".reveal").forEach(function (el) { io.observe(el); });
+  } else {
+    document.querySelectorAll(".reveal").forEach(function (el) { el.classList.add("visible"); });
+  }
+
+  /* equalizer bars: randomised durations and delays */
+  document.querySelectorAll(".eq").forEach(function (box) {
+    var count = box.classList.contains("strip") ? 40 : 26;
+    for (var i = 0; i < count; i++) {
+      var bar = document.createElement("span");
+      bar.style.animationDuration = (0.65 + Math.random() * 0.95).toFixed(2) + "s";
+      bar.style.animationDelay = (-Math.random() * 2).toFixed(2) + "s";
+      box.appendChild(bar);
+    }
+  });
+
+  /* typing search line */
+  var typed = document.getElementById("typed");
+  var queries = [
+    "empire state of mind",
+    "jay-z",
+    "the hits collection volume one",
+    "крёстная родня"
+  ];
+  if (typed) {
+    if (reduced) {
+      typed.textContent = queries[0];
+    } else {
+      var qi = 0, ci = 0, deleting = false;
+      (function tick() {
+        var q = queries[qi];
+        ci += deleting ? -1 : 1;
+        typed.textContent = q.slice(0, ci);
+        var delay = deleting ? 42 : 95;
+        if (!deleting && ci === q.length) { delay = 1700; deleting = true; }
+        else if (deleting && ci === 0) { deleting = false; qi = (qi + 1) % queries.length; delay = 480; }
+        setTimeout(tick, delay);
+      })();
+    }
+  }
+
+  /* copy buttons for code blocks */
+  document.querySelectorAll(".code pre").forEach(function (pre) {
+    var btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "копировать";
+    btn.addEventListener("click", function () {
+      var text = pre.textContent;
+      function done(ok) {
+        btn.textContent = ok ? "✓ скопировано" : "ошибка";
+        setTimeout(function () { btn.textContent = "копировать"; }, 1400);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      } else {
+        done(false);
+      }
+    });
+    pre.parentElement.appendChild(btn);
+  });
+})();
+</script>
 
 </body>
 </html>
