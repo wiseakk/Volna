@@ -9,6 +9,7 @@ use crate::config::{
 };
 use crate::lyrics::current_line_index;
 use crate::model::{Track, VARIOUS_ARTISTS};
+use crate::soulseek;
 use crate::terminal::CellSize;
 use crate::util::{
     compress_home, display_width, format_time, format_total, lerp_rgb, spinner_frame, truncate,
@@ -4304,7 +4305,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("/", "Focus search (live filter)"),
             (
                 "F6",
-                "Search Soulseek via local slskd; Ctrl+D downloads the selected result",
+                "Search Soulseek via local slskd; Ctrl+D track, Ctrl+A album, Ctrl+F FLAC filter, Ctrl+S sort",
             ),
             ("Esc", "Clear search / close detail / exit Focus Mode"),
             ("Ctrl+U", "Clear search while typing"),
@@ -5046,6 +5047,8 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
         response,
         scroll,
         selected,
+        flac_only,
+        sort,
     } = modal
     else {
         return None;
@@ -5108,47 +5111,93 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
     });
     if let Some(line) = download {
         put(buf, x, y + 2, w, &line, accent);
-    }
-    let visible = usize::from(h - 5);
-    let status = match response {
-        Some(Ok(hits)) if !hits.is_empty() => {
-            let from = (*scroll).min(hits.len().saturating_sub(visible));
-            if let Some(Modal::Soulseek { scroll, .. }) = &mut app.modal {
-                *scroll = from;
-            }
-            for (idx, hit) in hits.iter().skip(from).take(visible).enumerate() {
-                let row = y + 4 + idx as u16;
-                let selected_row = from + idx == *selected;
+    } else if let Some(Ok(hits)) = response {
+        // Album context for the selected result, when its peer shares a
+        // folder with more than one matching file.
+        if let Some(hit) = soulseek::view(hits, *flac_only, *sort).get(*selected) {
+            let album_files = soulseek::album_files(hits, hit, *flac_only);
+            if !hit.dir.is_empty() && album_files.len() >= 2 {
+                let album = if hit.album.is_empty() {
+                    hit.dir.as_str()
+                } else {
+                    hit.album.as_str()
+                };
                 put(
                     buf,
                     x,
-                    row,
-                    w - 12,
-                    &hit.name,
-                    if selected_row { accent } else { normal },
-                );
-                let label = if hit.size == 0 {
-                    String::new()
-                } else {
-                    format!("{:.1} MiB", hit.size as f64 / 1_048_576.0)
-                };
-                put_right(
-                    buf,
-                    x + w - 11,
-                    row,
-                    11,
-                    &label,
-                    if selected_row { accent } else { muted },
+                    y + 2,
+                    w,
+                    &format!(
+                        "album: {album} · {} files · Ctrl+A downloads the album",
+                        album_files.len()
+                    ),
+                    muted,
                 );
             }
-            format!(
-                "{} audio results · {}–{}",
-                hits.len(),
-                from + 1,
-                (from + visible).min(hits.len())
-            )
         }
-        Some(Ok(_)) => "No audio results".into(),
+    }
+    let visible = usize::from(h - 5);
+    let status = match response {
+        Some(Ok(hits)) => {
+            let view = soulseek::view(hits, *flac_only, *sort);
+            if view.is_empty() {
+                format!("No {} results", if *flac_only { "FLAC" } else { "audio" })
+            } else {
+                let from = (*scroll).min(view.len().saturating_sub(visible));
+                if let Some(Modal::Soulseek { scroll, .. }) = &mut app.modal {
+                    *scroll = from;
+                }
+                for (idx, hit) in view.iter().skip(from).take(visible).enumerate() {
+                    let row = y + 4 + idx as u16;
+                    let selected_row = from + idx == *selected;
+                    // Filenames often omit the artist, so the row leads with
+                    // the parsed artist and the track-number-free title.
+                    let mut line = String::new();
+                    if !hit.artist.is_empty() {
+                        line.push_str(&hit.artist);
+                        line.push_str(" — ");
+                    }
+                    line.push_str(&hit.title);
+                    put(
+                        buf,
+                        x,
+                        row,
+                        w.saturating_sub(22),
+                        &line,
+                        if selected_row { accent } else { normal },
+                    );
+                    put_right(
+                        buf,
+                        x + w.saturating_sub(22),
+                        row,
+                        10,
+                        &speed_label(hit.speed),
+                        if selected_row { accent } else { muted },
+                    );
+                    let label = if hit.size == 0 {
+                        String::new()
+                    } else {
+                        format!("{:.1} MiB", hit.size as f64 / 1_048_576.0)
+                    };
+                    put_right(
+                        buf,
+                        x + w.saturating_sub(11),
+                        row,
+                        11,
+                        &label,
+                        if selected_row { accent } else { muted },
+                    );
+                }
+                format!(
+                    "{} {} · sort {} · {}–{}",
+                    view.len(),
+                    if *flac_only { "FLAC" } else { "audio" },
+                    sort.label(),
+                    from + 1,
+                    (from + visible).min(view.len())
+                )
+            }
+        }
         Some(Err(error)) => (*error).into(),
         None if *waiting => "Searching via local slskd…".into(),
         None => "Artist, album or track · sent to Soulseek on Enter".into(),
@@ -5159,10 +5208,33 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
         x,
         rect.bottom() - 1,
         w,
-        "Enter  search   Ctrl+D  download   ↑↓  move   Esc  close",
+        &format!(
+            "Ctrl+D track · Ctrl+A album · Ctrl+F {} · Ctrl+S {} · ↑↓ move · Esc close",
+            if *flac_only { "FLAC-only" } else { "all audio" },
+            sort.label()
+        ),
         accent,
     );
     (!waiting).then(|| Position::new(x + 2 + display_width(&input) as u16, y + 1))
+}
+
+/// Human-readable peer upload speed for result rows; zero means unknown.
+fn speed_label(speed: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1_048_576.0;
+    const GIB: f64 = 1_073_741_824.0;
+    let value = speed as f64;
+    if value >= GIB {
+        format!("{:.1} GiB/s", value / GIB)
+    } else if value >= MIB {
+        format!("{:.1} MiB/s", value / MIB)
+    } else if value >= KIB {
+        format!("{} KiB/s", (value / KIB) as u64)
+    } else if speed > 0 {
+        format!("{speed} B/s")
+    } else {
+        "—".to_string()
+    }
 }
 
 fn draw_soulseek_login(buf: &mut Buffer, area: Rect, app: &App, modal: &Modal) -> Option<Position> {
