@@ -78,8 +78,11 @@ def exercise(binary, workspace):
         process = subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave,
                                    env=env, preexec_fn=controlling_terminal)
         expect(b"Tracks")
+        mark = len(wire)
         os.write(master, b"\x1b[17~")
-        expect(b"Soulseek search")
+        expect(b"Soulseek search", mark)
+        # The title row carries the Tracks | Albums tab strip.
+        expect(b"Albums", mark)
         assert not REQUESTS, "opened search must not send requests"
         os.write(master, QUERY.encode() + b"\r")
         # Row title, speed column and footer all land in one redraw; share
@@ -101,6 +104,28 @@ def exercise(binary, workspace):
         expect(b"Ctrl+A downloads the album", mark)
         os.write(master, b"\x06")
         expect(b"1 FLAC")
+        # Ctrl+T opens the Albums tab. The terminal redraws only changed
+        # cells, so the assertions pick fragments the diff writes whole:
+        # the bolded "Albums" tab, the album row's file count and the
+        # album-aware footer.
+        os.write(master, b"\x14")
+        mark = len(wire)
+        expect(b"Albums", mark)
+        expect(b"1 file", mark)
+        expect(b"Track", mark)
+        # Enter on the Albums tab queues the album instead of searching.
+        os.write(master, b"\r")
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            if any(r[0] == "POST" and r[1] == "/api/v0/transfers/downloads/batches" for r in REQUESTS):
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("Enter on Albums must queue a download batch")
+        batch = next(r for r in REQUESTS if r[0] == "POST" and r[1] == "/api/v0/transfers/downloads/batches")
+        assert batch[2] == KEY
+        assert batch[3]["username"] == "Fake Peer"
+        assert batch[3]["files"] == [{"filename": "Folder\\Test Metadata Only.flac", "size": 10485760}]
         os.write(master, b"\x1b")
         expect(b"Tracks")
         os.write(master, b"q")
@@ -120,4 +145,4 @@ if __name__ == "__main__":
 
     with tempfile.TemporaryDirectory(prefix="volna-soulseek-") as directory:
         exercise(sys.argv[1] if len(sys.argv) > 1 else "target/debug/volna", Path(directory))
-    print("Soulseek PTY: Cyrillic query, metadata only, no transfers")
+    print("Soulseek PTY: tabs, filters, album batch queued, no real audio")

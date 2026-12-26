@@ -223,6 +223,8 @@ pub enum Modal {
         flac_only: bool,
         /// Result order; Ctrl+S cycles speed → size → name.
         sort: soulseek::SortMode,
+        /// Tracks or Albums list; Ctrl+T switches tabs.
+        tab: soulseek::SearchTab,
     },
     /// Path input for the Soulseek download folder setting.
     SoulseekDir {
@@ -1523,6 +1525,7 @@ impl App {
             selected: 0,
             flac_only: true,
             sort: soulseek::SortMode::Speed,
+            tab: soulseek::SearchTab::Tracks,
         });
         self.invalidate_hits();
     }
@@ -1683,6 +1686,22 @@ impl App {
             self.invalidate_hits();
             return;
         }
+        // In the Albums tab Enter downloads the selected album; on the
+        // Tracks tab it runs the search.
+        if key.code == KeyCode::Enter
+            && key.kind == KeyEventKind::Press
+            && matches!(
+                &self.modal,
+                Some(Modal::Soulseek {
+                    tab: soulseek::SearchTab::Albums,
+                    waiting: false,
+                    ..
+                })
+            )
+        {
+            self.start_soulseek_album_download();
+            return;
+        }
         if ctrl && !alt && key.kind == KeyEventKind::Press {
             // Plain letters type into the query; every Ctrl letter here is a
             // modal command. Ctrl+S reaches us safely: raw mode clears IXON.
@@ -1699,6 +1718,13 @@ impl App {
                 KeyCode::Char('s') => {
                     if let Some(Modal::Soulseek { sort, .. }) = &mut self.modal {
                         *sort = sort.next();
+                    }
+                    self.refresh_soulseek_view();
+                    return;
+                }
+                KeyCode::Char('t') => {
+                    if let Some(Modal::Soulseek { tab, .. }) = &mut self.modal {
+                        *tab = tab.next();
                     }
                     self.refresh_soulseek_view();
                     return;
@@ -1778,41 +1804,45 @@ impl App {
         }
     }
 
-    /// Moves the download cursor over the visible results; the window
-    /// follows the cursor and the modal clamps it to the rendered rows.
-    fn move_soulseek_selection(&mut self, delta: isize) {
-        if let Some(Modal::Soulseek {
-            selected,
-            scroll,
+    /// The visible list length of the active tab, used to clamp the cursor.
+    fn soulseek_visible_len(&self) -> usize {
+        let Some(Modal::Soulseek {
             response: Some(Ok(hits)),
             flac_only,
             sort,
+            tab,
             ..
+        }) = &self.modal
+        else {
+            return 0;
+        };
+        match tab {
+            soulseek::SearchTab::Tracks => soulseek::view(hits, *flac_only, *sort).len(),
+            soulseek::SearchTab::Albums => soulseek::albums(hits, *flac_only, *sort).len(),
+        }
+    }
+
+    /// Moves the download cursor over the visible results; the window
+    /// follows the cursor and the modal clamps it to the rendered rows.
+    fn move_soulseek_selection(&mut self, delta: isize) {
+        let last = self.soulseek_visible_len().saturating_sub(1) as isize;
+        if let Some(Modal::Soulseek {
+            selected, scroll, ..
         }) = &mut self.modal
         {
-            let last = soulseek::view(hits, *flac_only, *sort)
-                .len()
-                .saturating_sub(1) as isize;
             *selected = ((*selected as isize) + delta).clamp(0, last) as usize;
             *scroll = *selected;
         }
     }
 
-    /// Clamps the cursor and scroll window after the filter or sort changed
-    /// the visible list length.
+    /// Clamps the cursor and scroll window after the filter, sort or tab
+    /// changed the visible list length.
     fn refresh_soulseek_view(&mut self) {
+        let last = self.soulseek_visible_len().saturating_sub(1);
         if let Some(Modal::Soulseek {
-            selected,
-            scroll,
-            response: Some(Ok(hits)),
-            flac_only,
-            sort,
-            ..
+            selected, scroll, ..
         }) = &mut self.modal
         {
-            let last = soulseek::view(hits, *flac_only, *sort)
-                .len()
-                .saturating_sub(1);
             *selected = (*selected).min(last);
             *scroll = (*scroll).min(*selected);
         }
@@ -1825,6 +1855,7 @@ impl App {
             response: Some(Ok(hits)),
             flac_only,
             sort,
+            tab: soulseek::SearchTab::Tracks,
             ..
         }) = &self.modal
         else {
@@ -1835,12 +1866,42 @@ impl App {
             .cloned()
     }
 
+    /// The album the cursor rests on in the Albums tab, if any.
+    fn soulseek_selected_album(&self) -> Option<soulseek::Album> {
+        let Some(Modal::Soulseek {
+            selected,
+            response: Some(Ok(hits)),
+            flac_only,
+            sort,
+            tab: soulseek::SearchTab::Albums,
+            ..
+        }) = &self.modal
+        else {
+            return None;
+        };
+        soulseek::albums(hits, *flac_only, *sort)
+            .get(*selected)
+            .cloned()
+    }
+
     /// Queues the selected result with slskd and polls the batch until every
     /// transfer reaches a terminal state. One download at a time: slskd and
     /// the progress display both track a single batch.
     fn start_soulseek_download(&mut self) {
         if self.soulseek_download_busy {
             self.toast_warn("A Soulseek download is already running");
+            return;
+        }
+        // On the Albums tab the selected row is an album, so Ctrl+D takes
+        // the whole album just like Ctrl+A and Enter.
+        if matches!(
+            &self.modal,
+            Some(Modal::Soulseek {
+                tab: soulseek::SearchTab::Albums,
+                ..
+            })
+        ) {
+            self.start_soulseek_album_download();
             return;
         }
         let Some(hit) = self.soulseek_selected_hit() else {
@@ -1855,11 +1916,16 @@ impl App {
         self.spawn_soulseek_download(username, files);
     }
 
-    /// Ctrl+A: queues every file the selected peer shares in the selected
-    /// hit's folder (the "album"), capped at slskd's 32-file batch limit.
+    /// Ctrl+A and Enter on the Albums tab: queues the selected album. On
+    /// the Tracks tab it queues every file the selected hit's peer shares
+    /// in that hit's folder. Capped at slskd's 32-file batch limit.
     fn start_soulseek_album_download(&mut self) {
         if self.soulseek_download_busy {
             self.toast_warn("A Soulseek download is already running");
+            return;
+        }
+        if let Some(album) = self.soulseek_selected_album() {
+            self.download_soulseek_album(album.username, album.files);
             return;
         }
         let Some(hit) = self.soulseek_selected_hit() else {
@@ -1878,7 +1944,17 @@ impl App {
             return;
         };
         let username = hit.username.clone();
-        let mut files = soulseek::album_files(hits, &hit, *flac_only);
+        let files = soulseek::album_files(hits, &hit, *flac_only);
+        self.download_soulseek_album(username, files);
+    }
+
+    /// Caps an album's file list at the batch limit (with a warning toast)
+    /// and hands it to the download worker.
+    fn download_soulseek_album(&mut self, username: String, mut files: Vec<(String, u64)>) {
+        if username.is_empty() {
+            self.toast_warn("That album has no peer to download from");
+            return;
+        }
         if files.len() > 32 {
             self.toast_warn(format!(
                 "Album has {} files; slskd takes 32 per batch, downloading the first 32",
@@ -6388,6 +6464,59 @@ mod tests {
         assert_eq!(selected(&app), 2);
         app.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
         assert_eq!(selected(&app), 0);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn soulseek_tab_switch_clamps_selection_and_albums_tab_downloads() {
+        let (mut app, base) = test_app("soulseek-tab");
+        app.show_soulseek_search();
+        if let Some(Modal::Soulseek { response, .. }) = &mut app.modal {
+            *response = Some(Ok(soulseek_hits(3)));
+        } else {
+            panic!("F6 should open Soulseek");
+        }
+        let state = |app: &App| match &app.modal {
+            Some(Modal::Soulseek { tab, selected, .. }) => (*tab, *selected),
+            _ => (soulseek::SearchTab::Albums, usize::MAX),
+        };
+        assert_eq!(state(&app), (soulseek::SearchTab::Tracks, 0));
+        // The three hits sit in one folder, so the Albums tab shows a
+        // single row and End clamps the cursor to it.
+        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert_eq!(state(&app), (soulseek::SearchTab::Albums, 0));
+        app.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(state(&app).1, 0, "one album row, not three tracks");
+        // Back on Tracks the full list is navigable again.
+        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        app.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(state(&app), (soulseek::SearchTab::Tracks, 2));
+        // Enter on Albums downloads the album instead of searching; with
+        // the download busy it warns instead of spawning a worker.
+        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        app.soulseek_download_busy = true;
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            &app.toast,
+            Some(Toast {
+                kind: ToastKind::Warn,
+                text,
+                ..
+            }) if text == "A Soulseek download is already running"
+        ));
+        // Enter on Tracks still runs the search path: the empty query is
+        // too short, so the modal reports it instead of downloading.
+        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        if let Some(Modal::Soulseek {
+            response: Some(Err(message)),
+            ..
+        }) = &app.modal
+        {
+            assert_eq!(*message, "Enter at least 2 characters");
+        } else {
+            panic!("Enter on Tracks should run the search");
+        }
         finish(&mut app, base);
     }
 
