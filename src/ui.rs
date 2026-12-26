@@ -4334,7 +4334,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "F7",
-                "Yandex Music catalogue · Enter search or refresh playlist · Ctrl+A queue local FLAC · Ctrl+E export",
+                "Yandex Music catalogue · Enter search or refresh playlist · Ctrl+W download · Ctrl+D import · Ctrl+A queue · Ctrl+E export",
             ),
             (
                 "F8",
@@ -5503,7 +5503,7 @@ fn draw_catalog(
         x,
         rect.bottom() - 1,
         w,
-        "Ctrl+D local Luna import · Ctrl+A queue · Ctrl+E M3U8/TSV · F8 transfers · Esc",
+        "Ctrl+W Yandex download · Ctrl+D Luna import · Ctrl+A queue · Ctrl+E export · F8 transfers · Esc",
         accent,
     );
     Some(Position::new(x + 2 + display_width(&input) as u16, y + 1))
@@ -5625,6 +5625,7 @@ fn draw_modal(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Opt
                 .map(|job| job.label())
                 .unwrap_or("Idle".into());
             put(buf, x, y + 1, w, &format!("Active · {active}"), normal);
+            let mut progress_drawn = false;
             if let Some(state) = app.soulseek_download.as_ref().filter(|s| !s.finished)
                 && let Some(p) = &state.progress
             {
@@ -5637,6 +5638,19 @@ fn draw_modal(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Opt
                     p.speed / 1048576.0
                 );
                 put(buf, x, y + 2, w, &line, normal);
+                progress_drawn = true;
+            }
+            // Jobs run serially, so Yandex progress only appears between
+            // Soulseek transfers; both never share the progress line.
+            if !progress_drawn && let Some((track, bytes)) = &jobs.yandex_progress {
+                put(
+                    buf,
+                    x,
+                    y + 2,
+                    w,
+                    &format!("{track} · {:.1} MiB downloaded", *bytes as f64 / 1048576.0),
+                    normal,
+                );
             }
             let visible = usize::from(rect.height - 4);
             let from = offset.saturating_sub(visible - 1);
