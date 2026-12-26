@@ -22,7 +22,10 @@ app = Path(os.environ["SLSKD_APP_DIR"])
 assert os.environ["SLSKD_SLSK_USERNAME"] == "testlogin"
 assert os.environ["SLSKD_SLSK_PASSWORD"] == "private-secret-for-test"
 assert os.environ["SLSKD_HTTP_IP_ADDRESS"] == "127.0.0.1"
-assert os.environ["SLSKD_NO_SHARE_SCAN"] == "true"
+# The shipped fix dropped both knobs: volatile databases crash under load
+# (slskd#1554) and the share scanner with zero shares spams filenames.
+assert "SLSKD_NO_SHARE_SCAN" not in os.environ
+assert "SLSKD_VOLATILE" not in os.environ
 Path(__file__).with_name("test.pid").write_text(str(os.getpid()))
 Path(__file__).with_name("test.directory").write_text(str(app))
 key = os.environ["SLSKD_API_KEY"].split(";")[-1]
@@ -88,7 +91,8 @@ def main():
             expect(b"Soulseek search")
             assert b"private-secret-for-test" not in wire
             os.write(master, "Сигнал\r".encode())
-            expect(b"Demo metadata.flac")
+            # Rows show the parsed title, so the extension stays off the row.
+            expect(b"Demo metadata")
             os.write(master, b"\x1b")
             expect(b"Tracks")
             os.write(master, b"q")

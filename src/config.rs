@@ -120,6 +120,51 @@ impl SortKey {
     }
 }
 
+/// Sort criterion for the Albums list; the pill in the Albums header and the
+/// `o` / `O` keys cycle it there, mirroring the Tracks sort.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlbumSortKey {
+    /// Album title, then artist.
+    #[default]
+    Album,
+    Artist,
+    Year,
+    /// Track count, fewest first when ascending.
+    Tracks,
+    Duration,
+}
+
+impl AlbumSortKey {
+    pub const ALL: [AlbumSortKey; 5] = [
+        AlbumSortKey::Album,
+        AlbumSortKey::Artist,
+        AlbumSortKey::Year,
+        AlbumSortKey::Tracks,
+        AlbumSortKey::Duration,
+    ];
+
+    pub fn next(self) -> Self {
+        let idx = Self::ALL.iter().position(|k| *k == self).unwrap_or(0);
+        Self::ALL[(idx + 1) % Self::ALL.len()]
+    }
+
+    pub fn prev(self) -> Self {
+        let idx = Self::ALL.iter().position(|k| *k == self).unwrap_or(0);
+        Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AlbumSortKey::Album => "Album",
+            AlbumSortKey::Artist => "Artist",
+            AlbumSortKey::Year => "Year",
+            AlbumSortKey::Tracks => "Tracks",
+            AlbumSortKey::Duration => "Duration",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AlbumViewMode {
@@ -511,6 +556,8 @@ pub struct Config {
     pub right_panel_width: u16,
     pub sort_key: SortKey,
     pub sort_desc: bool,
+    pub album_sort_key: AlbumSortKey,
+    pub album_sort_desc: bool,
     pub album_view: AlbumViewMode,
     pub online: bool,
     pub columns: ColumnMode,
@@ -543,6 +590,8 @@ impl Default for Config {
             right_panel_width: 34,
             sort_key: SortKey::Artist,
             sort_desc: false,
+            album_sort_key: AlbumSortKey::default(),
+            album_sort_desc: false,
             album_view: AlbumViewMode::Auto,
             online: true,
             columns: ColumnMode::Auto,

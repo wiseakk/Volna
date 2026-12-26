@@ -152,6 +152,37 @@ pub fn parse_lyrics_text(text: &str) -> Option<(Vec<LyricLine>, bool)> {
     None
 }
 
+/// Removes `<mm:ss.xx>` word-level timestamp tokens found in Apple/MP4
+/// embedded synced lyrics (the format iTunes writes into its lyrics atom).
+/// The remaining words parse as ordinary lyrics. Angle brackets that are not
+/// timestamps (e.g. `love <3`) are kept verbatim.
+fn strip_word_timestamps(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        let Some(relative) = rest[open + 1..].find('>') else {
+            // Unterminated '<': everything from here on stays verbatim.
+            out.push_str(&rest[..open]);
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let inner = &rest[open + 1..open + 1 + relative];
+        let is_timestamp = inner.contains(':')
+            && inner
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, ':' | '.' | ','));
+        out.push_str(&rest[..open]);
+        if is_timestamp {
+            rest = &rest[open + 1 + relative + 1..];
+        } else {
+            out.push_str(&rest[open..open + 1 + relative + 1]);
+            rest = &rest[open + 1 + relative + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn is_metadata_tag(inner: &str) -> bool {
     let lower = inner.trim().to_ascii_lowercase();
     let Some((key, _)) = lower.split_once(':') else {
@@ -308,7 +339,9 @@ pub fn extract_embedded_lyrics(track: &Track) -> Option<(Vec<LyricLine>, bool)> 
             tag.get_strings(ItemKey::Lyrics)
                 .chain(tag.get_strings(ItemKey::UnsyncLyrics))
         })
-        .find_map(parse_lyrics_text)
+        // Embedded tags may carry Apple-style `<mm:ss.xx>` word timestamps;
+        // strip them so the text parses as ordinary lyrics.
+        .find_map(|text| parse_lyrics_text(&strip_word_timestamps(text)))
 }
 
 pub fn lyrics_cache_dir(cache_dir: &Path) -> PathBuf {
@@ -604,6 +637,7 @@ mod tests {
             title: title.into(),
             artist: artist.into(),
             album: album.into(),
+            genre: None,
             album_artist: None,
             track_no: Some(1),
             disc_no: Some(1),
@@ -770,6 +804,30 @@ mod tests {
         assert_eq!(plain.len(), 2);
         assert_eq!(current_line_index(&plain, 10.0), None);
         assert!(parse_lyrics_text("  \n ").is_none());
+    }
+
+    #[test]
+    fn strips_apple_word_timestamps_from_embedded_lyrics() {
+        // Apple/MP4 embedded lyrics interleave `<mm:ss.xx>` tokens between
+        // words; they must vanish so the text parses cleanly.
+        let stripped = strip_word_timestamps("<00:01.54>When the <00:02.10>lights came on");
+        assert_eq!(stripped, "When the lights came on");
+        let (lines, synced) = parse_lyrics_text(&stripped).unwrap();
+        assert!(!synced);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "When the lights came on");
+
+        // Only real timestamps are removed; other angle brackets survive.
+        assert_eq!(strip_word_timestamps("love <3 always"), "love <3 always");
+        assert_eq!(strip_word_timestamps("a <b> c"), "a <b> c");
+        assert_eq!(strip_word_timestamps("open <tag"), "open <tag");
+
+        // LRC lines mixed with word timestamps keep their [mm:ss.xx] timing.
+        let mixed = strip_word_timestamps("[00:12.00]Verse <00:12.10>one");
+        let (lines, synced) = parse_lyrics_text(&mixed).unwrap();
+        assert!(synced);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "Verse one");
     }
 
     #[test]

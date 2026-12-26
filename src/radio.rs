@@ -269,6 +269,7 @@ mod tests {
             title: title.into(),
             artist: artist.into(),
             album: album.into(),
+            genre: None,
             album_artist: None,
             track_no: None,
             disc_no: None,

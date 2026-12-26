@@ -683,7 +683,8 @@ impl App {
         let favorites_warning = favorites_result.is_err();
         let favorites = favorites_result.unwrap_or_default();
         let cached_tracks = load_cached_tracks(&paths.cache_file());
-        let library = Library::with_sort(cached_tracks, config.sort_key, config.sort_desc);
+        let mut library = Library::with_sort(cached_tracks, config.sort_key, config.sort_desc);
+        library.sort_albums(config.album_sort_key, config.album_sort_desc);
         let volume = state.volume.min(100);
         let muted = state.muted;
         let repeat = state.repeat;
@@ -1686,22 +1687,8 @@ impl App {
             self.invalidate_hits();
             return;
         }
-        // In the Albums tab Enter downloads the selected album; on the
-        // Tracks tab it runs the search.
-        if key.code == KeyCode::Enter
-            && key.kind == KeyEventKind::Press
-            && matches!(
-                &self.modal,
-                Some(Modal::Soulseek {
-                    tab: soulseek::SearchTab::Albums,
-                    waiting: false,
-                    ..
-                })
-            )
-        {
-            self.start_soulseek_album_download();
-            return;
-        }
+        // Enter runs the search on both tabs; downloads stay on Ctrl+D and
+        // Ctrl+A so retyping the query never queues anything by accident.
         if ctrl && !alt && key.kind == KeyEventKind::Press {
             // Plain letters type into the query; every Ctrl letter here is a
             // modal command. Ctrl+S reaches us safely: raw mode clears IXON.
@@ -1893,7 +1880,7 @@ impl App {
             return;
         }
         // On the Albums tab the selected row is an album, so Ctrl+D takes
-        // the whole album just like Ctrl+A and Enter.
+        // the whole album just like Ctrl+A.
         if matches!(
             &self.modal,
             Some(Modal::Soulseek {
@@ -1916,9 +1903,10 @@ impl App {
         self.spawn_soulseek_download(username, files);
     }
 
-    /// Ctrl+A and Enter on the Albums tab: queues the selected album. On
-    /// the Tracks tab it queues every file the selected hit's peer shares
-    /// in that hit's folder. Capped at slskd's 32-file batch limit.
+    /// Ctrl+A queues the selected album on the Albums tab (Ctrl+D redirects
+    /// here as well). On the Tracks tab it queues every file the selected
+    /// hit's peer shares in that hit's folder. Capped at slskd's 32-file
+    /// batch limit.
     fn start_soulseek_album_download(&mut self) {
         if self.soulseek_download_busy {
             self.toast_warn("A Soulseek download is already running");
@@ -2103,12 +2091,18 @@ impl App {
     }
 
     /// Rescans the library when downloads landed in a folder it watches; the
-    /// cached scan picks up only the new files.
+    /// cached scan picks up only the new files. Download folders often sit
+    /// inside a watched root (e.g. `~/Music/Lossless/dwnlds` under
+    /// `~/Music/Lossless`), so a prefix match on either side counts.
     fn rescan_after_download(&mut self) {
         let Some(dir) = self.soulseek_download_dir_opt() else {
             return;
         };
-        if !self.effective_music_dirs().iter().any(|root| root == &dir) {
+        let watched = self
+            .effective_music_dirs()
+            .iter()
+            .any(|root| dir.starts_with(root) || root.starts_with(&dir));
+        if !watched {
             return;
         }
         if !self.start_scan(false) {
@@ -3299,6 +3293,26 @@ impl App {
     }
 
     fn cycle_sort(&mut self, step: i32) {
+        // On the Albums list the same keys cycle the album sort instead.
+        if self.view == View::Albums && self.detail.is_none() {
+            self.config.album_sort_key = if step >= 0 {
+                self.config.album_sort_key.next()
+            } else {
+                self.config.album_sort_key.prev()
+            };
+            self.save_config();
+            self.rebuild_library_order();
+            self.toast_success(format!(
+                "Albums sort: {} {}",
+                self.config.album_sort_key.label(),
+                if self.config.album_sort_desc {
+                    "↓"
+                } else {
+                    "↑"
+                }
+            ));
+            return;
+        }
         self.config.sort_key = if step >= 0 {
             self.config.sort_key.next()
         } else {
@@ -3314,6 +3328,21 @@ impl App {
     }
 
     fn toggle_sort_direction(&mut self) {
+        if self.view == View::Albums && self.detail.is_none() {
+            self.config.album_sort_desc = !self.config.album_sort_desc;
+            self.save_config();
+            self.rebuild_library_order();
+            self.toast_info(format!(
+                "Albums sort: {} {}",
+                self.config.album_sort_key.label(),
+                if self.config.album_sort_desc {
+                    "descending"
+                } else {
+                    "ascending"
+                }
+            ));
+            return;
+        }
         self.config.sort_desc = !self.config.sort_desc;
         self.save_config();
         self.rebuild_library_order();
@@ -3332,7 +3361,9 @@ impl App {
     /// the playback queue or library cache.
     pub fn rebuild_library_order(&mut self) {
         let tracks = std::mem::take(&mut self.library.tracks);
-        self.library = Library::with_sort(tracks, self.config.sort_key, self.config.sort_desc);
+        let mut library = Library::with_sort(tracks, self.config.sort_key, self.config.sort_desc);
+        library.sort_albums(self.config.album_sort_key, self.config.album_sort_desc);
+        self.library = library;
         if let Some(detail) = self.detail.clone() {
             let still_exists = match &detail {
                 Detail::Album(key) => self.library.find_album(key).is_some(),
@@ -3775,8 +3806,9 @@ impl App {
                 self.scan.scanned = scanned_files;
                 self.scan.total = scanned_files;
                 let count = tracks.len();
-                let library =
+                let mut library =
                     Library::with_sort(tracks, self.config.sort_key, self.config.sort_desc);
+                library.sort_albums(self.config.album_sort_key, self.config.album_sort_desc);
                 self.refresh_queue_tracks_with(&library);
                 if let Some(detail) = self.detail.clone() {
                     let still_exists = match &detail {
@@ -5460,6 +5492,7 @@ mod tests {
             title: title.into(),
             artist: artist.into(),
             album: album.into(),
+            genre: None,
             album_artist: None,
             track_no: None,
             disc_no: None,
@@ -6468,7 +6501,7 @@ mod tests {
     }
 
     #[test]
-    fn soulseek_tab_switch_clamps_selection_and_albums_tab_downloads() {
+    fn soulseek_tab_switch_clamps_selection_and_albums_tab_searches() {
         let (mut app, base) = test_app("soulseek-tab");
         app.show_soulseek_search();
         if let Some(Modal::Soulseek { response, .. }) = &mut app.modal {
@@ -6491,11 +6524,24 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
         app.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
         assert_eq!(state(&app), (soulseek::SearchTab::Tracks, 2));
-        // Enter on Albums downloads the album instead of searching; with
-        // the download busy it warns instead of spawning a worker.
+        // Enter on the Albums tab now runs the search like Tracks: the empty
+        // query is too short, so the modal reports it instead of downloading.
         app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
-        app.soulseek_download_busy = true;
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        if let Some(Modal::Soulseek {
+            response: Some(Err(message)),
+            ..
+        }) = &app.modal
+        {
+            assert_eq!(*message, "Enter at least 2 characters");
+        } else {
+            panic!("Enter on Albums should run the search");
+        }
+        // Ctrl+A on the Albums tab still queues the album; with the download
+        // busy it warns instead of spawning a worker.
+        app.soulseek_download_busy = true;
+        app.toast = None;
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
         assert!(matches!(
             &app.toast,
             Some(Toast {
@@ -6504,8 +6550,7 @@ mod tests {
                 ..
             }) if text == "A Soulseek download is already running"
         ));
-        // Enter on Tracks still runs the search path: the empty query is
-        // too short, so the modal reports it instead of downloading.
+        // Enter on Tracks behaves the same as on Albums.
         app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         if let Some(Modal::Soulseek {
@@ -6623,6 +6668,40 @@ mod tests {
             },
         }));
         assert!(!app.scan.scanning);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn soulseek_download_in_library_subfolder_rescans() {
+        let base = seeded_session("soulseek-subfolder");
+        let (mut app, rx, _state_file) = app_without_cache(&base, &PersistedState::default());
+        deliver_scan_until_finished(&mut app, &rx);
+        // Downloads often land in a subfolder of the library root; the
+        // prefix match must still treat it as watched.
+        app.config.soulseek_download_dir = Some(base.join("music").join("dwnlds"));
+        app.show_soulseek_search();
+        app.soulseek_download_busy = true;
+        app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Queued {
+            batch: "batch-1".into(),
+            refused: 0,
+        }));
+        app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Progress {
+            batch: "batch-1".into(),
+            progress: BatchProgress {
+                total: 1,
+                completed: 1,
+                failed: 0,
+                bytes: 1024,
+                total_bytes: 1024,
+                speed: 0.0,
+                done: true,
+            },
+        }));
+        assert!(
+            app.scan.scanning,
+            "a subfolder of the watched root should trigger a rescan"
+        );
+        deliver_scan_until_finished(&mut app, &rx);
         finish(&mut app, base);
     }
 

@@ -1,6 +1,6 @@
 //! Local music library: metadata scanning, caching, grouping and search.
 
-use crate::config::{SortKey, write_atomic};
+use crate::config::{AlbumSortKey, SortKey, write_atomic};
 use crate::model::{
     Track, TrackSource, UNKNOWN_ALBUM, UNKNOWN_ARTIST, VARIOUS_ARTISTS, track_album_key,
 };
@@ -20,7 +20,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// File extensions handled by the local provider.
 pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "opus"];
-pub const CACHE_VERSION: u32 = 1;
+/// Bumped to 2 when `Track.genre` was added: caches written by older builds
+/// predate the field, so dropping them forces one rescan that fills genres.
+pub const CACHE_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlbumGroup {
@@ -226,12 +228,29 @@ impl Library {
             .iter()
             .map(|t| {
                 let album_artist = t.album_artist.as_deref().unwrap_or("");
-                format!("{}\n{}\n{}\n{}", t.title, t.artist, t.album, album_artist).to_lowercase()
+                let genre = t.genre.as_deref().unwrap_or("");
+                format!(
+                    "{}\n{}\n{}\n{}\n{}",
+                    t.title, t.artist, t.album, album_artist, genre
+                )
+                .to_lowercase()
             })
             .collect();
+        // Album rows also carry the genres of their tracks, so typing a genre
+        // into the search filters the Albums list too.
         let album_search = albums
             .iter()
-            .map(|a| format!("{}\n{}", a.title, a.artist).to_lowercase())
+            .map(|a| {
+                let mut hay = format!("{}\n{}", a.title, a.artist);
+                for &i in &a.tracks {
+                    if let Some(genre) = tracks.get(i).and_then(|t| t.genre.as_deref()) {
+                        hay.push('\n');
+                        hay.push_str(genre);
+                    }
+                }
+                hay
+            })
+            .map(|hay| hay.to_lowercase())
             .collect();
         let artist_search = artists.iter().map(|a| a.name.to_lowercase()).collect();
 
@@ -243,6 +262,32 @@ impl Library {
             album_search,
             artist_search,
         }
+    }
+
+    /// Re-orders the album rows by the requested key; the track order inside
+    /// each album is untouched. The album key breaks ties so the order stays
+    /// deterministic.
+    pub fn sort_albums(&mut self, key: AlbumSortKey, desc: bool) {
+        let lc = |s: &str| s.to_lowercase();
+        let none_last = |x: Option<u32>| x.unwrap_or(u32::MAX);
+        let primary = |a: &AlbumGroup, b: &AlbumGroup| match key {
+            AlbumSortKey::Album => lc(&a.title)
+                .cmp(&lc(&b.title))
+                .then_with(|| lc(&a.artist).cmp(&lc(&b.artist))),
+            AlbumSortKey::Artist => lc(&a.artist)
+                .cmp(&lc(&b.artist))
+                .then_with(|| lc(&a.title).cmp(&lc(&b.title))),
+            AlbumSortKey::Year => none_last(a.year).cmp(&none_last(b.year)),
+            AlbumSortKey::Tracks => a.tracks.len().cmp(&b.tracks.len()),
+            AlbumSortKey::Duration => a
+                .duration
+                .partial_cmp(&b.duration)
+                .unwrap_or(std::cmp::Ordering::Equal),
+        };
+        self.albums.sort_by(|a, b| {
+            let ordering = primary(a, b).then_with(|| a.key.cmp(&b.key));
+            if desc { ordering.reverse() } else { ordering }
+        });
     }
 
     pub fn is_empty(&self) -> bool {
@@ -355,6 +400,11 @@ pub fn read_track_from_path(path: &Path) -> Option<Track> {
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
     };
+    let genre = tag
+        .as_ref()
+        .and_then(|t| t.get_string(ItemKey::Genre))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     let (title, artist, album, album_artist, track_no, disc_no, year, release_id, compilation) =
         if let Some(tag) = tag {
@@ -417,6 +467,7 @@ pub fn read_track_from_path(path: &Path) -> Option<Track> {
         title,
         artist: artist.unwrap_or_else(|| UNKNOWN_ARTIST.to_string()),
         album: album.unwrap_or_else(|| UNKNOWN_ALBUM.to_string()),
+        genre,
         album_artist,
         track_no,
         disc_no,
@@ -776,6 +827,7 @@ mod tests {
             title: title.into(),
             artist: artist.into(),
             album: album.into(),
+            genre: None,
             album_artist: None,
             track_no: Some(track_no),
             disc_no: None,
@@ -889,6 +941,72 @@ mod tests {
             .map(|&i| lib.tracks[i].album.as_str())
             .collect();
         assert_eq!(albums, vec!["Alpha", "Alpha", "Beta"]);
+    }
+
+    #[test]
+    fn sorts_album_rows_by_every_key() {
+        let mut one = track("1", "Zed", "Zebra", "Z1", 1);
+        one.year = Some(1999);
+        one.duration = 60.0;
+        let mut two = track("2", "Ann", "Alpha", "A1", 1);
+        two.year = Some(2005);
+        two.duration = 120.0;
+        let mut three = track("3", "Ann", "Alpha", "A2", 2);
+        three.year = Some(2005);
+        three.duration = 30.0;
+        let mut lib = Library::new(vec![one, two, three]);
+        let titles =
+            |lib: &Library| -> Vec<String> { lib.albums.iter().map(|a| a.title.clone()).collect() };
+        // Grouping already orders album rows by title.
+        assert_eq!(titles(&lib), vec!["Alpha", "Zebra"]);
+
+        lib.sort_albums(AlbumSortKey::Album, false);
+        assert_eq!(titles(&lib), vec!["Alpha", "Zebra"]);
+        lib.sort_albums(AlbumSortKey::Album, true);
+        assert_eq!(titles(&lib), vec!["Zebra", "Alpha"]);
+
+        lib.sort_albums(AlbumSortKey::Artist, false);
+        assert_eq!(lib.albums[0].artist, "Ann");
+        lib.sort_albums(AlbumSortKey::Artist, true);
+        assert_eq!(lib.albums[0].artist, "Zed");
+
+        lib.sort_albums(AlbumSortKey::Year, false);
+        assert_eq!(lib.albums[0].year, Some(1999));
+        lib.sort_albums(AlbumSortKey::Year, true);
+        assert_eq!(lib.albums[0].year, Some(2005));
+
+        lib.sort_albums(AlbumSortKey::Tracks, false);
+        assert_eq!(lib.albums[0].tracks.len(), 1);
+        lib.sort_albums(AlbumSortKey::Tracks, true);
+        assert_eq!(lib.albums[0].tracks.len(), 2);
+
+        lib.sort_albums(AlbumSortKey::Duration, false);
+        assert_eq!(lib.albums[0].duration, 60.0);
+        lib.sort_albums(AlbumSortKey::Duration, true);
+        assert_eq!(lib.albums[0].duration, 150.0);
+
+        // Sorting rows never reorders the tracks inside an album.
+        let alpha = lib.find_album(&album_key("Ann", "Alpha")).unwrap();
+        assert_eq!(lib.albums[alpha].tracks.len(), 2);
+    }
+
+    #[test]
+    fn genre_feeds_track_and_album_search() {
+        let mut rock = track("1", "Artist", "Album", "Song", 1);
+        rock.genre = Some("Rock".into());
+        let mut pop = track("2", "Artist", "Album", "Other", 2);
+        pop.genre = Some("Pop".into());
+        let rock_id = rock.id.clone();
+        let lib = Library::new(vec![rock, pop]);
+        assert_eq!(
+            lib.filter_tracks("rock"),
+            vec![lib.find_track(&rock_id).unwrap()]
+        );
+        // Both tracks share one album, so the genre filters the album row too.
+        let album = lib.find_album(&album_key("Artist", "Album")).unwrap();
+        assert_eq!(lib.filter_albums("pop"), vec![album]);
+        assert_eq!(lib.filter_albums("rock"), vec![album]);
+        assert!(lib.filter_albums("jazz").is_empty());
     }
 
     #[test]
