@@ -4,6 +4,7 @@
 //! (`src/main.rs`) so the core logic can be exercised by integration tests.
 
 pub mod app;
+pub mod catalog;
 pub mod config;
 pub mod cover;
 pub mod favorites;
@@ -17,6 +18,7 @@ pub mod player;
 pub mod radio;
 pub mod soulseek;
 pub mod terminal;
+pub mod transfers;
 pub mod ui;
 pub mod util;
 pub mod visualizer;

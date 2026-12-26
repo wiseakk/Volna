@@ -643,6 +643,8 @@ mod tests {
             disc_no: Some(1),
             year: Some(2020),
             release_id: None,
+            luna_id: None,
+            luna_replacement: false,
             compilation: false,
             added_at: None,
             duration: 200.0,

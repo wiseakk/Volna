@@ -275,6 +275,8 @@ mod tests {
             disc_no: None,
             year: None,
             release_id: None,
+            luna_id: None,
+            luna_replacement: false,
             compilation: false,
             added_at: None,
             duration: 123.,

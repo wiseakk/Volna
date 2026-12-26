@@ -112,7 +112,7 @@ def exercise(binary, workspace):
         mark = len(wire)
         expect(b"2 audio", mark)
         expect(b"TerminalInjection", mark)
-        expect(b"Ctrl+A downloads the album", mark)
+        expect(b"Ctrl+A downloads matched files", mark)
         os.write(master, b"\x06")
         expect(b"1 FLAC")
         # Ctrl+T opens the Albums tab. The terminal redraws only changed
