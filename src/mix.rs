@@ -306,6 +306,8 @@ mod tests {
             year,
             album_artist: None,
             release_id: None,
+            luna_id: None,
+            luna_replacement: false,
             compilation: false,
             track_no: None,
             disc_no: None,

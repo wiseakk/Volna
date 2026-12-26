@@ -32,6 +32,7 @@ impl fmt::Debug for Credentials {
 }
 
 pub struct Session {
+    pub download_dir: PathBuf,
     child: Child,
     runtime: PathBuf,
     key: String,
@@ -221,6 +222,7 @@ pub fn connect(
         "Could not start the local Soulseek client"
     })?;
     let mut session = Session {
+        download_dir: download_dir.to_owned(),
         child,
         runtime,
         key,

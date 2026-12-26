@@ -41,6 +41,7 @@ FILES:
     ~/.cache/volna/library.json     Scanned library cache
 
 KEYS:
+    F6 Soulseek · F7 Yandex catalogue · F8 transfers
     Space play/pause · Enter play/open · n/p next/prev
     ←/→ seek 5s · ,/. seek 1s · +/- volume · m mute
     s shuffle · r repeat · a add to queue · A add all shown

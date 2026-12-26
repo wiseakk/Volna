@@ -222,9 +222,7 @@ const RAW_LIMIT: usize = 1500;
 /// Rows the modal renders at most.
 pub const DISPLAY_LIMIT: usize = 160;
 
-const AUDIO_EXTENSIONS: [&str; 11] = [
-    "flac", "mp3", "opus", "ogg", "m4a", "aac", "wav", "alac", "aiff", "ape", "wv",
-];
+use crate::library::AUDIO_EXTENSIONS;
 
 /// Result order the modal lists hits in; Ctrl+S cycles through the modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -305,7 +303,7 @@ pub struct Album {
     pub files: Vec<(String, u64)>,
     /// Total size of that peer's copy.
     pub size: u64,
-    /// Fastest upload speed any peer reported for this album.
+    /// Upload speed reported by the selected peer.
     pub speed: u64,
     /// True when the best peer reported a free upload slot.
     pub free_slot: bool,
@@ -349,13 +347,13 @@ pub fn albums(hits: &[Hit], flac_only: bool, sort: SortMode) -> Arc<[Album]> {
     let mut rows: Vec<Album> = Vec::with_capacity(buckets.len());
     for candidates in buckets.values() {
         let mut peers: BTreeSet<&str> = BTreeSet::new();
-        let mut speed = 0;
+
         // (file count, speed, free slot) picks the fullest, fastest copy.
         let mut best: Option<Candidate> = None;
         for ((username, dir), members) in candidates {
             peers.insert(username.as_str());
             let candidate_speed = members.iter().map(|hit| hit.speed).max().unwrap_or(0);
-            speed = speed.max(candidate_speed);
+
             let free_slot = members.iter().any(|hit| hit.free_slot);
             let mut files: Vec<(String, u64)> = Vec::new();
             for hit in members {
@@ -402,7 +400,7 @@ pub fn albums(hits: &[Hit], flac_only: bool, sort: SortMode) -> Arc<[Album]> {
             dir: candidate.dir,
             files: candidate.files,
             size: candidate.size,
-            speed,
+            speed: candidate.speed,
             free_slot: candidate.free_slot,
             peers: peers.len(),
         });
@@ -538,7 +536,7 @@ fn results(state: SearchState) -> Arc<[Hit]> {
     hits.into()
 }
 
-/// Applies the FLAC-only filter, collapses duplicate (name, size) results
+/// Applies the FLAC-only filter, collapses duplicate (folder, name, size) results
 /// to the fastest peer's copy, orders the list, and caps it for display.
 pub fn view(hits: &[Hit], flac_only: bool, sort: SortMode) -> Arc<[Hit]> {
     let mut kept: Vec<Hit> = if flac_only {
@@ -546,17 +544,18 @@ pub fn view(hits: &[Hit], flac_only: bool, sort: SortMode) -> Arc<[Hit]> {
     } else {
         hits.to_vec()
     };
-    // Same display name and size from any peer counts as one result; the
+    // Only collapse identical folder layouts, filenames and sizes. The
     // copy with the highest reported speed wins.
     kept.sort_by(|a, b| {
         a.name
             .cmp(&b.name)
+            .then(a.dir.cmp(&b.dir))
             .then(a.size.cmp(&b.size))
             .then(b.speed.cmp(&a.speed))
             .then(b.free_slot.cmp(&a.free_slot))
             .then(a.username.cmp(&b.username))
     });
-    kept.dedup_by(|a, b| a.name == b.name && a.size == b.size);
+    kept.dedup_by(|a, b| a.name == b.name && a.dir == b.dir && a.size == b.size);
     match sort {
         SortMode::Speed => kept.sort_by(|a, b| {
             b.speed
@@ -1090,9 +1089,10 @@ mod tests {
         // All audio: the slow peer's copy is fuller (3 files) and wins the
         // download even though the fast peer is quicker.
         let all = albums(&hits, false, SortMode::Speed);
-        assert_eq!(all[0].username, "slow peer", "fullest copy wins");
-        assert_eq!(all[0].files.len(), 3);
-        assert_eq!(all[0].speed, 5000, "speed column keeps the fastest peer");
+        let album = all.iter().find(|row| row.artist == "Artist").unwrap();
+        assert_eq!(album.username, "slow peer", "fullest copy wins");
+        assert_eq!(album.files.len(), 3);
+        assert_eq!(album.speed, 1000, "show the actual source speed");
         // Name sort orders the albums alphabetically.
         let by_name = albums(&hits, true, SortMode::Name);
         assert_eq!(by_name[0].artist, "Artist");

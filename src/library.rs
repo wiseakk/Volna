@@ -11,6 +11,7 @@ use lofty::probe::Probe;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -19,10 +20,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// File extensions handled by the local provider.
-pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "opus"];
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "flac", "wav", "ogg", "oga", "opus", "m4a", "aac", "alac", "aiff", "aif", "ape", "wv",
+];
 /// Bumped to 2 when `Track.genre` was added: caches written by older builds
 /// predate the field, so dropping them forces one rescan that fills genres.
-pub const CACHE_VERSION: u32 = 2;
+/// Version 3 indexes Luna provenance and checks the FLAC container.
+pub const CACHE_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlbumGroup {
@@ -388,7 +392,16 @@ pub fn read_track_from_path(path: &Path) -> Option<Track> {
         return None;
     }
     let options = ParseOptions::new().read_cover_art(false);
-    let parsed = Probe::open(path).ok()?.options(options).read().ok()?;
+    let parsed = Probe::open(path)
+        .ok()?
+        .options(options)
+        .guess_file_type()
+        .ok()?
+        .read()
+        .ok()?;
+    if ext == "flac" && parsed.file_type() != lofty::file::FileType::Flac {
+        return None;
+    }
     let properties = parsed.properties();
     let duration = properties.duration().as_secs_f64();
     let sample_rate = properties.sample_rate();
@@ -437,6 +450,13 @@ pub fn read_track_from_path(path: &Path) -> Option<Track> {
         } else {
             (None, None, None, None, None, None, None, None, false)
         };
+    let comment = tag.and_then(|t| {
+        t.comment()
+            .or_else(|| t.get_string(ItemKey::Description).map(Into::into))
+    });
+    let comment = comment.as_deref().unwrap_or_default();
+    let luna_id = crate::catalog::luna_id(comment);
+    let luna_replacement = comment.starts_with("Luna track ID: ") && luna_id.is_none();
     let added_at = fs::metadata(path)
         .ok()
         .and_then(|m| m.created().or_else(|_| m.modified()).ok())
@@ -456,6 +476,12 @@ pub fn read_track_from_path(path: &Path) -> Option<Track> {
         "wav" => "WAV",
         "ogg" | "oga" => "OGG",
         "opus" => "OPUS",
+        "m4a" => "M4A",
+        "aac" => "AAC",
+        "alac" => "ALAC",
+        "aiff" | "aif" => "AIFF",
+        "ape" => "APE",
+        "wv" => "WV",
         _ => return None,
     };
 
@@ -473,6 +499,8 @@ pub fn read_track_from_path(path: &Path) -> Option<Track> {
         disc_no,
         year,
         release_id,
+        luna_id,
+        luna_replacement,
         compilation,
         added_at,
         duration,
@@ -506,6 +534,8 @@ pub fn clean_stem(stem: &str) -> String {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CacheEntry {
+    pub device: u64,
+    pub inode: u64,
     pub path: PathBuf,
     pub mtime_secs: i64,
     pub mtime_nanos: u32,
@@ -564,6 +594,7 @@ pub enum ScanEvent {
         total: usize,
     },
     Finished {
+        renamed: Vec<(String, String)>,
         tracks: Vec<Track>,
         scanned_files: usize,
         errors: usize,
@@ -595,7 +626,9 @@ pub fn collect_audio_files(roots: &[PathBuf]) -> Vec<PathBuf> {
                     if !hidden {
                         stack.push(path);
                     }
-                } else if is_audio_file(&path) {
+                } else if is_audio_file(&path)
+                    && !entry.file_name().as_encoded_bytes().starts_with(b".volna-")
+                {
                     let is_file = if file_type.is_file() {
                         true
                     } else if file_type.is_symlink() {
@@ -650,21 +683,17 @@ fn scan_worker(
     let total = files.len();
     on_event(ScanEvent::Started { total });
 
-    let cached: HashMap<PathBuf, CacheEntry> = if force {
-        HashMap::new()
-    } else {
-        cache_path
-            .as_deref()
-            .and_then(load_cache)
-            .map(|cache| {
-                cache
-                    .entries
-                    .into_iter()
-                    .map(|entry| (entry.path.clone(), entry))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
+    let cached: HashMap<PathBuf, CacheEntry> = cache_path
+        .as_deref()
+        .and_then(load_cache)
+        .map(|cache| {
+            cache
+                .entries
+                .into_iter()
+                .map(|entry| (entry.path.clone(), entry))
+                .collect()
+        })
+        .unwrap_or_default();
 
     if total == 0 {
         let mut warnings = Vec::new();
@@ -674,6 +703,7 @@ fn scan_worker(
             warnings.push(format!("Could not save library cache: {err}"));
         }
         on_event(ScanEvent::Finished {
+            renamed: Vec::new(),
             tracks: Vec::new(),
             scanned_files: 0,
             errors: 0,
@@ -704,7 +734,7 @@ fn scan_worker(
                 let Some(path) = files.get(idx) else {
                     break;
                 };
-                let entry = process_file(path, &cached);
+                let entry = process_file(path, &cached, force);
                 if tx.send((idx, entry)).is_err() {
                     break;
                 }
@@ -747,6 +777,7 @@ fn scan_worker(
         warnings.push(format!("Could not save library cache: {err}"));
     }
     on_event(ScanEvent::Finished {
+        renamed: renamed_files(&cached, &entries),
         tracks,
         scanned_files: total,
         errors,
@@ -755,14 +786,47 @@ fn scan_worker(
     });
 }
 
-fn process_file(path: &Path, cached: &HashMap<PathBuf, CacheEntry>) -> Option<CacheEntry> {
+// Only migrate stars when the old path disappeared and precisely one
+// file has the same filesystem identity, size and nanosecond mtime.
+fn renamed_files(
+    cached: &HashMap<PathBuf, CacheEntry>,
+    entries: &[CacheEntry],
+) -> Vec<(String, String)> {
+    let identity = |e: &CacheEntry| (e.device, e.inode, e.size, e.mtime_secs, e.mtime_nanos);
+    let mut by_id = HashMap::new();
+    for entry in entries {
+        by_id
+            .entry(identity(entry))
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(entry));
+    }
+    cached
+        .values()
+        .filter_map(|old| {
+            let new = by_id.get(&identity(old))?.as_ref()?;
+            if old.path == new.path || !matches!(old.path.try_exists(), Ok(false)) {
+                return None;
+            }
+            Some((old.track.id.clone(), new.track.id.clone()))
+        })
+        .collect()
+}
+
+fn process_file(
+    path: &Path,
+    cached: &HashMap<PathBuf, CacheEntry>,
+    force: bool,
+) -> Option<CacheEntry> {
     let metadata = fs::metadata(path).ok()?;
     let mtime = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     let mtime_secs = mtime.as_secs() as i64;
     let mtime_nanos = mtime.subsec_nanos();
     let size = metadata.len();
 
-    if let Some(entry) = cached.get(path)
+    if !force
+        && let Some(entry) = cached.get(path)
+        && entry.device == metadata.dev()
+        && entry.inode == metadata.ino()
         && entry.mtime_secs == mtime_secs
         && entry.mtime_nanos == mtime_nanos
         && entry.size == size
@@ -772,6 +836,8 @@ fn process_file(path: &Path, cached: &HashMap<PathBuf, CacheEntry>) -> Option<Ca
 
     let track = read_track_from_path(path)?;
     Some(CacheEntry {
+        device: metadata.dev(),
+        inode: metadata.ino(),
         path: path.to_path_buf(),
         mtime_secs,
         mtime_nanos,
@@ -797,6 +863,7 @@ pub fn scan_blocking(roots: Vec<PathBuf>, force: bool, cache_path: Option<PathBu
         .ok()
         .and_then(|mut guard| guard.take())
         .unwrap_or(ScanEvent::Finished {
+            renamed: Vec::new(),
             tracks: Vec::new(),
             scanned_files: 0,
             errors: 0,
@@ -833,6 +900,8 @@ mod tests {
             disc_no: None,
             year: Some(2020),
             release_id: None,
+            luna_id: None,
+            luna_replacement: false,
             compilation: false,
             added_at: None,
             duration: 100.0,
@@ -1259,6 +1328,32 @@ mod tests {
         assert!(load_cache(&dir.join("cache/missing.json")).is_none());
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn forced_rescan_identifies_a_renamed_favorite() {
+        let dir = temp_dir("rename");
+        let cache = dir.join("index.json");
+        let before = dir.join("old.wav");
+        let after = dir.join("new.wav");
+        write_wav(&before, 1, 8000);
+        let mut favorites = crate::favorites::Favorites::default();
+        let stars = dir.join("stars.json");
+        favorites.toggle(&stars, &Track::local_id(&before)).unwrap();
+        scan_blocking(vec![dir.clone()], false, Some(cache.clone()));
+        fs::rename(&before, &after).unwrap();
+        let ScanEvent::Finished { renamed, .. } =
+            scan_blocking(vec![dir.clone()], true, Some(cache))
+        else {
+            panic!()
+        };
+        favorites.follow_renames(&stars, &renamed).unwrap();
+        assert!(
+            crate::favorites::Favorites::load(&stars)
+                .unwrap()
+                .contains(&Track::local_id(&after))
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

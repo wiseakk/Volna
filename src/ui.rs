@@ -4332,6 +4332,14 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "F6",
                 "Search Soulseek via local slskd; Enter searches, Ctrl+T album tab, Ctrl+D track/album, Ctrl+A album, Ctrl+F FLAC filter, Ctrl+S sort",
             ),
+            (
+                "F7",
+                "Yandex Music catalogue · Enter search or refresh playlist · Ctrl+A queue local FLAC · Ctrl+E export",
+            ),
+            (
+                "F8",
+                "Transfers and session history · Delete removes a pending job",
+            ),
             ("Esc", "Clear search / close detail / exit Focus Mode"),
             ("Ctrl+U", "Clear search while typing"),
             ("a", "Add selected track / album / artist to queue"),
@@ -5112,6 +5120,14 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
     let y = rect.y;
     let w = w - 2;
     put(buf, x, y, w, "Soulseek search", accent);
+    put(
+        buf,
+        x + 35,
+        y,
+        w.saturating_sub(35),
+        "Tab → Yandex · F8 transfers",
+        muted,
+    );
     // Tab strip: the active tab is bold, the other stays muted; Ctrl+T
     // switches between them.
     let tab_x = x + display_width("Soulseek search · ") as u16;
@@ -5142,10 +5158,11 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
         } else if state.finished {
             match &state.progress {
                 Some(progress) => format!(
-                    "↓ done · {} of {} file{}",
+                    "↓ done · {} of {} · {} failed · {} refused",
                     progress.completed,
-                    progress.total,
-                    if progress.total == 1 { "" } else { "s" }
+                    progress.total + state.refused,
+                    progress.failed,
+                    state.refused
                 ),
                 None => "↓ done".to_string(),
             }
@@ -5193,7 +5210,7 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
                             y + 2,
                             w,
                             &format!(
-                                "album: {album} · {} files · Ctrl+A downloads the album",
+                                "album: {album} · {} files · Ctrl+A downloads matched files",
                                 album_files.len()
                             ),
                             muted,
@@ -5211,7 +5228,7 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
                         y + 2,
                         w,
                         &format!(
-                            "{} peers share this album · Ctrl+D picks the fastest",
+                            "{} peers share this album · Ctrl+D picks most matching files",
                             album.peers
                         ),
                         muted,
@@ -5296,7 +5313,7 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
                             album.dir.clone()
                         };
                         line.push_str(&format!(
-                            " · {} file{}",
+                            " · {} file{} matched",
                             album.files.len(),
                             if album.files.len() == 1 { "" } else { "s" }
                         ));
@@ -5342,12 +5359,12 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
     put(buf, x, y + 3, w, &status, muted);
     let footer = match tab {
         soulseek::SearchTab::Tracks => format!(
-            "Ctrl+T Albums · Ctrl+D track · Ctrl+A album · Ctrl+F {} · Ctrl+S {} · Esc",
+            "Ctrl+T Albums · Ctrl+D track · Ctrl+A matches · Ctrl+F {} · Ctrl+S {} · Esc",
             if *flac_only { "FLAC-only" } else { "all audio" },
             sort.label()
         ),
         soulseek::SearchTab::Albums => format!(
-            "Ctrl+T Tracks · Ctrl+D/Ctrl+A album · Ctrl+F {} · Ctrl+S {} · Esc",
+            "Ctrl+T Tracks · Ctrl+D/A matched files · Ctrl+F {} · Ctrl+S {} · Esc",
             if *flac_only { "FLAC-only" } else { "all audio" },
             sort.label()
         ),
@@ -5400,6 +5417,99 @@ fn speed_label(speed: u64) -> String {
     } else {
         "—".to_string()
     }
+}
+
+fn draw_catalog(
+    buf: &mut Buffer,
+    area: Rect,
+    app: &App,
+    browser: &crate::catalog::Browser,
+) -> Option<Position> {
+    let w = area.width.saturating_sub(4).min(100);
+    let h = area.height.saturating_sub(4).min(26);
+    let rect = Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - h) / 2,
+        w,
+        h,
+    );
+    let theme = app.theme;
+    let accent = style(&theme, theme.accent, theme.surface_hi).add_modifier(Modifier::BOLD);
+    let normal = style(&theme, theme.text, theme.surface_hi);
+    let muted = style(&theme, theme.muted, theme.surface_hi);
+    fill_rect(buf, rect, normal);
+    let (x, y, w) = (rect.x + 1, rect.y, w - 2);
+    put(
+        buf,
+        x,
+        y,
+        w,
+        "Yandex Music · Catalogue    Tab → Soulseek",
+        accent,
+    );
+    let input = truncate_left(&browser.query, usize::from(w - 3));
+    put(buf, x, y + 1, w, &format!("> {input}"), normal);
+    let message = if browser.message.is_empty() {
+        "Enter a track title or paste a playlist, album or track URL"
+    } else {
+        &browser.message
+    };
+    put(buf, x, y + 2, w, message, muted);
+    if let Some(page) = &browser.page {
+        let visible = usize::from(h - 6);
+        let from = browser
+            .selected
+            .saturating_sub(visible / 2)
+            .min(page.rows.len().saturating_sub(visible));
+        put(buf, x, y + 3, w, &page.label, accent);
+        for (i, row) in page.rows.iter().enumerate().skip(from).take(visible) {
+            let style = if browser.selected == i {
+                accent
+            } else {
+                normal
+            };
+            let line = format!(
+                "{} {:04}  {} — {}",
+                if browser.selected == i { "›" } else { " " },
+                i + 1,
+                row.artist,
+                row.title
+            );
+            let line_y = y + 4 + (i - from) as u16;
+            put(buf, x, line_y, w - 19, &line, style);
+            put(
+                buf,
+                x + w - 18,
+                line_y,
+                18,
+                &format!(
+                    "{:>6}  {}",
+                    format_time(row.duration_ms as f64 / 1000.),
+                    row.local.label()
+                ),
+                style,
+            );
+        }
+        if let Some(row) = page.rows.get(browser.selected) {
+            put(
+                buf,
+                x,
+                rect.bottom() - 2,
+                w,
+                &format!("ID {} · {} · {}", row.id, row.album, row.title),
+                muted,
+            );
+        }
+    }
+    put(
+        buf,
+        x,
+        rect.bottom() - 1,
+        w,
+        "Ctrl+D Luna import · Ctrl+A local · Ctrl+E M3U8/TSV · F8 transfers · Esc",
+        accent,
+    );
+    Some(Position::new(x + 2 + display_width(&input) as u16, y + 1))
 }
 
 fn draw_soulseek_login(buf: &mut Buffer, area: Rect, app: &App, modal: &Modal) -> Option<Position> {
@@ -5492,6 +5602,60 @@ fn draw_soulseek_login(buf: &mut Buffer, area: Rect, app: &App, modal: &Modal) -
 fn draw_modal(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Option<Position> {
     match modal {
         Modal::CrateMix { .. } => draw_crate_mix(buf, area, app, modal),
+        Modal::Transfers(offset) => {
+            let rect = Rect::new(area.x + 2, area.y + 2, area.width - 4, area.height - 4);
+            let normal = style(&app.theme, app.theme.text, app.theme.surface_hi);
+            let accent = style(&app.theme, app.theme.accent, app.theme.surface_hi)
+                .add_modifier(Modifier::BOLD);
+            fill_rect(buf, rect, normal);
+            let (x, y, w) = (rect.x + 1, rect.y, rect.width - 2);
+            let jobs = &app.transfers;
+            put(
+                buf,
+                x,
+                y,
+                w,
+                &format!(
+                    "Transfers · {} pending · {} recent",
+                    jobs.pending.len(),
+                    jobs.history.len()
+                ),
+                accent,
+            );
+            let active = jobs
+                .active
+                .as_ref()
+                .map(|job| job.label())
+                .unwrap_or("Idle".into());
+            put(buf, x, y + 1, w, &format!("Active · {active}"), normal);
+            let visible = usize::from(rect.height - 4);
+            let from = offset.saturating_sub(visible - 1);
+            let lines = jobs
+                .pending
+                .iter()
+                .map(|job| format!("Pending · {}", job.label()))
+                .chain(jobs.history.iter().cloned());
+            for (i, line) in lines.enumerate().skip(from).take(visible) {
+                put(
+                    buf,
+                    x,
+                    y + 3 + (i - from) as u16,
+                    w,
+                    &line,
+                    if i == *offset { accent } else { normal },
+                );
+            }
+            put(
+                buf,
+                x,
+                rect.bottom() - 1,
+                w,
+                "↑↓ select · Delete remove pending · Esc",
+                accent,
+            );
+            None
+        }
+        Modal::Catalog(browser) => draw_catalog(buf, area, app, browser),
         Modal::SoulseekLogin { .. } => draw_soulseek_login(buf, area, app, modal),
         Modal::Soulseek { .. } => draw_soulseek(buf, area, app, modal),
         Modal::Help { scroll } => draw_help(buf, area, app, *scroll),
@@ -6657,6 +6821,8 @@ mod tests {
             disc_no: disc,
             year: Some(1999),
             release_id: None,
+            luna_id: None,
+            luna_replacement: false,
             compilation: false,
             added_at: None,
             duration: 90.0,

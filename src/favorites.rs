@@ -46,6 +46,34 @@ impl Favorites {
     /// Toggle against the latest committed file, not a possibly stale UI snapshot.
     /// No scan of the current library: favorites on removable media must survive.
     pub fn toggle(&mut self, path: &Path, id: &str) -> io::Result<bool> {
+        self.update(path, |ids| {
+            if ids.remove(id) {
+                false
+            } else {
+                ids.insert(id.to_owned());
+                true
+            }
+        })
+    }
+
+    pub fn follow_renames(&mut self, path: &Path, renamed: &[(String, String)]) -> io::Result<()> {
+        if !renamed.iter().any(|(old, _)| self.contains(old)) {
+            return Ok(());
+        }
+        self.update(path, |ids| {
+            for (old, new) in renamed {
+                if ids.remove(old) {
+                    ids.insert(new.clone());
+                }
+            }
+        })
+    }
+
+    fn update<T>(
+        &mut self,
+        path: &Path,
+        apply: impl FnOnce(&mut BTreeSet<String>) -> T,
+    ) -> io::Result<T> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -73,12 +101,7 @@ impl Favorites {
             }
         }
         let mut latest = Self::load(path)?;
-        let active = if latest.ids.remove(id) {
-            false
-        } else {
-            latest.ids.insert(id.to_owned());
-            true
-        };
+        let active = apply(&mut latest.ids);
         let mut bytes = serde_json::to_vec_pretty(&latest.ids).map_err(io::Error::other)?;
         bytes.push(b'\n');
         replace(path, &bytes)?;

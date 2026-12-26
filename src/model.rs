@@ -48,6 +48,10 @@ pub struct Track {
     /// MusicBrainz release id (if the file carries one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub luna_id: Option<String>,
+    #[serde(default)]
+    pub luna_replacement: bool,
     /// Compilation/various-artists flag from the file tags.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compilation: bool,
@@ -206,6 +210,8 @@ mod tests {
             disc_no: None,
             year: Some(2024),
             release_id: None,
+            luna_id: None,
+            luna_replacement: false,
             compilation: false,
             added_at: None,
             duration: 100.0,
