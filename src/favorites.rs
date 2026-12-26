@@ -1,9 +1,13 @@
 //! Persistent, library-independent starred track IDs. Loading never writes to disk.
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+/// Upper bound for riding out a transient lock clash; see [`Favorites::toggle`].
+const LOCK_RETRY_BUDGET: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Default)]
 pub struct Favorites {
@@ -46,14 +50,28 @@ impl Favorites {
             fs::create_dir_all(parent)?;
         }
         // Keep this separate lock file: renaming the data file replaces its inode.
-        // Never block the interactive UI behind another process doing I/O.
         let lock = private_file()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(sibling(path, ".lock"))?;
-        lock.try_lock().map_err(io::Error::from)?;
+        // Never block the interactive UI behind a slow writer, but ride out the
+        // brief clashes: a child forked while this descriptor is open inherits
+        // it until it execs (close-on-exec fires at exec, not at fork), holding
+        // the flock past our own drop, and a second instance's write takes
+        // milliseconds. The budget is bounded so a stuck holder still errors.
+        let mut waited = Duration::ZERO;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) if waited < LOCK_RETRY_BUDGET => {
+                    std::thread::sleep(Duration::from_millis(1));
+                    waited += Duration::from_millis(1);
+                }
+                Err(e) => return Err(io::Error::from(e)),
+            }
+        }
         let mut latest = Self::load(path)?;
         let active = if latest.ids.remove(id) {
             false
