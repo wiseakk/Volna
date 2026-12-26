@@ -384,6 +384,26 @@ fn filter_indices(search: &[String], query: &str) -> Vec<usize> {
         .collect()
 }
 
+pub enum FlacError {
+    Unavailable,
+    Invalid,
+}
+
+pub fn check_flac(path: &Path) -> Result<(), FlacError> {
+    let status = std::process::Command::new("flac")
+        .args(["--silent", "--test", "--"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|_| FlacError::Unavailable)?;
+    if !status.success() {
+        return Err(FlacError::Invalid);
+    }
+    Ok(())
+}
+
 /// Reads metadata for a single local audio file. Missing tags fall back to
 /// sensible defaults (file name, "Unknown Artist"/"Unknown Album").
 pub fn read_track_from_path(path: &Path) -> Option<Track> {

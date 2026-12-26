@@ -5158,11 +5158,8 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
         } else if state.finished {
             match &state.progress {
                 Some(progress) => format!(
-                    "↓ done · {} of {} · {} failed · {} refused",
-                    progress.completed,
-                    progress.total + state.refused,
-                    progress.failed,
-                    state.refused
+                    "↓ {} checked · {} unverified · {} failed · {} refused",
+                    progress.completed, progress.unverified, progress.failed, state.refused
                 ),
                 None => "↓ done".to_string(),
             }
@@ -5506,7 +5503,7 @@ fn draw_catalog(
         x,
         rect.bottom() - 1,
         w,
-        "Ctrl+D Luna import · Ctrl+A local · Ctrl+E M3U8/TSV · F8 transfers · Esc",
+        "Ctrl+D local Luna import · Ctrl+A queue · Ctrl+E M3U8/TSV · F8 transfers · Esc",
         accent,
     );
     Some(Position::new(x + 2 + display_width(&input) as u16, y + 1))
@@ -5628,6 +5625,19 @@ fn draw_modal(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Opt
                 .map(|job| job.label())
                 .unwrap_or("Idle".into());
             put(buf, x, y + 1, w, &format!("Active · {active}"), normal);
+            if let Some(state) = app.soulseek_download.as_ref().filter(|s| !s.finished)
+                && let Some(p) = &state.progress
+            {
+                let line = format!(
+                    "{}/{} files · {:.1}/{:.1} MiB · {:.1} MiB/s",
+                    p.completed + p.failed,
+                    p.total,
+                    p.bytes as f64 / 1048576.0,
+                    p.total_bytes as f64 / 1048576.0,
+                    p.speed / 1048576.0
+                );
+                put(buf, x, y + 2, w, &line, normal);
+            }
             let visible = usize::from(rect.height - 4);
             let from = offset.saturating_sub(visible - 1);
             let lines = jobs

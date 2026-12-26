@@ -1,4 +1,4 @@
-"""Real Volna UI/HTTP smoke test against local fabricated metadata, no audio."""
+"""Real Volna UI/HTTP smoke test against a loopback slskd stub and synthetic silence."""
 import fcntl
 import json
 import os
@@ -19,6 +19,8 @@ from terminal_smoke import controlling_terminal
 REQUESTS = []
 SEARCH_ID = "4360db4a-3564-4f4f-8095-db5be99badff"
 KEY = "test-key-not-a-real-secret"
+BATCH = "/api/v0/transfers/downloads/batches"
+FILENAME = "Test Metadata Only.flac"
 QUERY = "Выдуманный артист"
 # A query the fabricated network refuses to distribute, mirroring Soulseek's
 # server-side block of certain artist/album names: it completes with zero
@@ -45,16 +47,34 @@ class Slskd(BaseHTTPRequestHandler):
         REQUESTS.append(("POST", self.path, self.headers["X-API-Key"], body))
         if self.path == "/api/v0/searches":
             LAST_QUERY["value"] = body.get("searchText")
-        self.send_json(200, {"id": SEARCH_ID})
+            self.send_json(200, {"id": SEARCH_ID})
+        elif self.path == BATCH:
+            self.send_json(201, {"batch": {"id": SEARCH_ID}, "failures": []})
+        else:
+            self.send_json(404, {})
 
     def do_GET(self):
         REQUESTS.append(("GET", self.path, self.headers["X-API-Key"], None))
+        if self.path == f"{BATCH}/{SEARCH_ID}":
+            self.server.polls += 1
+            if self.server.polls == 1:
+                self.send_json(200, {"id": SEARCH_ID, "transfers": []})
+                return
+            if self.server.polls == 2:
+                self.send_json(503, {})
+                return
+            (self.server.destination / FILENAME).write_bytes(self.server.audio)
+            self.send_json(200, {"id": SEARCH_ID, "transfers": [{
+                "filename": "Folder\\" + FILENAME, "size": len(self.server.audio),
+                "bytesTransferred": len(self.server.audio), "state": "Completed, Succeeded",
+            }]})
+            return
         if LAST_QUERY["value"] == BLOCKED:
             self.send_json(200, {"id": SEARCH_ID, "isComplete": True, "responses": []})
             return
         self.send_json(200, {"id": SEARCH_ID, "isComplete": True, "responses": [
             {"username": "Fake Peer", "uploadSpeed": 5242880, "files": [
-                {"filename": "Folder\\Test Metadata Only.flac", "size": 10485760},
+                {"filename": "Folder\\Test Metadata Only.flac", "size": len(self.server.audio)},
                 {"filename": "Folder\\Not Audio.zip", "size": 12},
                 {"filename": "Folder\\Terminal\x1bInjection.mp3", "size": 21},
             ]},
@@ -63,6 +83,15 @@ class Slskd(BaseHTTPRequestHandler):
 
 def exercise(binary, workspace):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Slskd)
+    server.destination = workspace / "download"
+    server.destination.mkdir()
+    server.polls = 0
+    config = workspace / "config/volna/config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f'soulseek_download_dir = "{server.destination}"\n')
+    server.audio = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=d=1", "-f", "flac", "-"
+    ])
     threading.Thread(target=server.serve_forever, daemon=True).start()
     master, slave = pty.openpty()
     process = None
@@ -161,7 +190,11 @@ def exercise(binary, workspace):
         batch = next(r for r in REQUESTS if r[0] == "POST" and r[1] == "/api/v0/transfers/downloads/batches")
         assert batch[2] == KEY
         assert batch[3]["username"] == "Fake Peer"
-        assert batch[3]["files"] == [{"filename": "Folder\\Test Metadata Only.flac", "size": 10485760}]
+        assert batch[3]["files"] == [{"filename": "Folder\\Test Metadata Only.flac", "size": len(server.audio)}]
+        expect(b"Downloaded 1 file from Soulseek", mark)
+        assert server.polls == 3
+        assert sum(r[0] == "POST" and r[1] == BATCH for r in REQUESTS) == 1
+        assert (server.destination / FILENAME).read_bytes() == server.audio
         # A query the network refuses to distribute completes with zero
         # responses; the modal must explain the block instead of blaming the
         # FLAC filter. Ctrl+U clears the previous query first.
@@ -189,4 +222,4 @@ if __name__ == "__main__":
 
     with tempfile.TemporaryDirectory(prefix="volna-soulseek-") as directory:
         exercise(sys.argv[1] if len(sys.argv) > 1 else "target/debug/volna", Path(directory))
-    print("Soulseek PTY: tabs, filters, Enter searches, album batch queued, no real audio")
+    print("Soulseek PTY: tabs, filters, Enter searches, status recovery and synthetic FLAC verified")

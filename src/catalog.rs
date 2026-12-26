@@ -114,6 +114,17 @@ fn route(query: &str) -> Result<String, &'static str> {
 
 pub fn fetch(query: &str) -> Result<Page, &'static str> {
     let path = route(query)?;
+    // Repeat only an idempotent metadata request on a transient server error.
+    match request(&path)? {
+        Some(page) => Ok(page),
+        None => {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            request(&path)?.ok_or("Yandex temporarily unavailable")
+        }
+    }
+}
+
+fn request(path: &str) -> Result<Option<Page>, &'static str> {
     const LIMIT: u64 = 32 * 1024 * 1024;
     let mut child = Command::new("curl")
         .args([
@@ -157,7 +168,8 @@ pub fn fetch(query: &str) -> Result<Page, &'static str> {
         .rposition(|b| *b == b'\n')
         .ok_or("Missing HTTP status")?;
     match &body[split + 1..] {
-        b"200" => parse(&body[..split]),
+        b"200" => parse(&body[..split]).map(Some),
+        b"502" | b"503" | b"504" => Ok(None),
         b"401" | b"403" => Err("Access denied by Yandex (401/403)"),
         b"404" => Err("Yandex could not find this item"),
         b"429" => Err("Yandex rate limit; try again later"),
@@ -325,16 +337,17 @@ impl Page {
                 let valid = checked
                     .entry(path)
                     .or_insert_with(|| verify_flac(path, &row.id, row.duration_ms));
-                if *valid
-                    && let Some(s) = path
-                        .to_str()
-                        .filter(|s| !s.contains(['\n', '\r']) && path.is_absolute())
+                if let Err(message) = valid {
+                    status = message;
+                } else if let Some(s) = path
+                    .to_str()
+                    .filter(|s| !s.contains(['\n', '\r']) && path.is_absolute())
                 {
                     playlist.push_str(s);
                     playlist.push('\n');
                     count += 1;
                 } else {
-                    status = "Invalid FLAC or path";
+                    status = "Invalid path";
                 }
             }
             report.push_str(&format!(
@@ -368,41 +381,50 @@ impl Page {
     }
 }
 
-// Decode only on explicit export. flac -t checks the stream CRC and available MD5.
-fn verify_flac(path: &Path, id: &str, duration_ms: u64) -> bool {
-    path.is_file()
-        && crate::library::read_track_from_path(path).is_some_and(|t| {
-            t.format == "FLAC"
-                && t.luna_id.as_deref() == Some(id)
-                && (t.duration * 1000.0 - duration_ms as f64).abs() <= 2000.0
-        })
-        && Command::new("flac")
-            .args(["--silent", "--test", "--"])
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+// Verify the actual stream and the original source tag on the bytes to be used.
+fn verify_flac(path: &Path, id: &str, duration_ms: u64) -> Result<(), &'static str> {
+    let track = crate::library::read_track_from_path(path).ok_or("Unreadable local audio")?;
+    if track.format != "FLAC"
+        || track.luna_id.as_deref() != Some(id)
+        || track.duration <= 0.0
+        || (track.duration * 1000.0 - duration_ms as f64).abs() > 2000.0
+    {
+        return Err("FLAC format, Luna ID or duration mismatch");
+    }
+    crate::library::check_flac(path).map_err(|error| match error {
+        crate::library::FlacError::Unavailable => "Cannot start flac. Install the flac package",
+        crate::library::FlacError::Invalid => "FLAC integrity check failed",
+    })
 }
 
-/// A local directory explicitly configured by the user. Never fetch audio URLs.
+/// Import from the configured archive or Luna’s XDG downloads folder.
 pub fn import_original(
     row: &Row,
     source: &Path,
     destination: &Path,
     cache: &Path,
-) -> Result<(), &'static str> {
+) -> Result<&'static str, &'static str> {
     use crate::library::{ScanEvent, scan_blocking};
     use std::fs;
-    use std::io::Write;
+    use std::io::ErrorKind;
     if !numeric(&row.id) || row.duration_ms == 0 {
         return Err("Missing catalogue ID or duration");
     }
-    if !source.is_dir() || !destination.is_dir() {
-        return Err("Check VOLNA_LUNA_DIR and the music folder");
+    fs::read_dir(source).map_err(|_| "Cannot open Luna folder. Check VOLNA_LUNA_DIR")?;
+    if !destination.is_dir() {
+        return Err("Music folder unavailable");
     }
-    let ScanEvent::Finished { tracks, .. } =
+    // Avoid parsing thousands of lossy files in a depleted archive.
+    if !crate::library::collect_audio_files(&[source.to_owned()])
+        .iter()
+        .any(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("flac"))
+        })
+    {
+        return Err("No FLAC in Luna folder. Check VOLNA_LUNA_DIR");
+    }
+    let ScanEvent::Finished { tracks, errors, .. } =
         scan_blocking(vec![source.to_owned()], false, Some(cache.to_owned()))
     else {
         return Err("Cannot scan Luna folder");
@@ -412,26 +434,63 @@ pub fn import_original(
         rows: vec![row.clone()],
     };
     page.reconcile(&tracks);
-    let Match::Original(path) = &page.rows[0].local else {
-        return Err("No unique original FLAC in Luna folder");
+    let path = match &page.rows[0].local {
+        Match::Original(path) => path,
+        Match::Ambiguous => return Err("Multiple local FLAC matches. Review Luna folder"),
+        Match::Candidate(_) => return Err("Metadata matches but original Luna ID is missing"),
+        Match::Missing => {
+            if tracks
+                .iter()
+                .any(|t| t.luna_id.as_ref() == Some(&row.id) && t.format != "FLAC")
+            {
+                return Err("Only a non-FLAC copy found for this Luna ID");
+            }
+            if tracks.iter().any(|t| t.luna_id.as_ref() == Some(&row.id)) {
+                return Err("Luna ID found but track duration differs");
+            }
+            if errors > 0 {
+                return Err("No matching original. Some Luna files could not be read");
+            }
+            if !tracks.iter().any(|t| t.format == "FLAC") {
+                return Err("No FLAC in Luna folder. Check VOLNA_LUNA_DIR");
+            }
+            return Err("Original FLAC for this ID is absent from Luna folder");
+        }
     };
     if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
         return Err("Not a regular Luna file");
     }
     let filename = path.file_name().ok_or("Missing source name")?;
     let target = destination.join(filename);
-    let temp = destination.join(format!(".volna-{}-{}.flac", std::process::id(), row.id));
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = destination.join(format!(".volna-{}-{nonce}.flac", std::process::id()));
     let mut input = fs::File::open(path).map_err(|_| "Cannot read source")?;
     let mut output = fs::File::create_new(&temp).map_err(|_| "Cannot create temporary FLAC")?;
     let result = (|| {
         std::io::copy(&mut input, &mut output)
-            .and_then(|_| output.flush())
             .and_then(|_| output.sync_all())
-            .map_err(|_| "Cannot copy FLAC")?;
-        if !verify_flac(&temp, &row.id, row.duration_ms) {
-            return Err("FLAC failed validation. Check the flac tool and source");
+            .map_err(|e| match e.kind() {
+                ErrorKind::StorageFull => "Not enough space in music folder",
+                _ => "Cannot copy FLAC",
+            })?;
+        drop(output);
+        verify_flac(&temp, &row.id, row.duration_ms)?;
+        match fs::hard_link(&temp, &target) {
+            Ok(()) => Ok("Imported verified local FLAC"),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                if fs::symlink_metadata(&target).is_ok_and(|m| m.is_file())
+                    && verify_flac(&target, &row.id, row.duration_ms).is_ok()
+                {
+                    Ok("Already local · verified FLAC")
+                } else {
+                    Err("Name conflict in music folder. Existing file preserved")
+                }
+            }
+            Err(_) => Err("Cannot publish FLAC. Check permissions and hard link support"),
         }
-        fs::hard_link(&temp, &target).map_err(|_| "Destination exists or cannot publish FLAC")
     })();
     let _ = fs::remove_file(&temp);
     result

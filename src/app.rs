@@ -66,7 +66,7 @@ pub enum AppEvent {
     Cover(CoverEvent),
     Lyrics(LyricsEvent),
     Catalog(u64, Result<catalog::Page, &'static str>),
-    Imported(Result<(), &'static str>),
+    Imported(Result<&'static str, &'static str>),
     Exported(Result<String, &'static str>),
     Soulseek(SearchResult),
     SoulseekLogin(managed::LoginResult),
@@ -1171,11 +1171,11 @@ impl App {
             }
             AppEvent::Imported(result) => {
                 let status = match result {
-                    Ok(()) => {
+                    Ok(status) => {
                         if !self.start_scan(false) {
                             self.pending_scan_force = Some(false);
                         }
-                        "Imported verified local FLAC"
+                        status
                     }
                     Err(message) => message,
                 };
@@ -1183,7 +1183,11 @@ impl App {
                 if let Some(Modal::Catalog(browser)) = &mut self.modal {
                     browser.message = status.into();
                 } else {
-                    self.toast_info(status);
+                    if result.is_err() {
+                        self.toast_error(status);
+                    } else {
+                        self.toast_success(status);
+                    }
                 }
                 self.advance_transfers();
             }
@@ -1668,16 +1672,28 @@ impl App {
             }
             KeyCode::Char('d') if ctrl && press && count > 0 => {
                 let row = browser.page.as_ref().unwrap().rows[browser.selected].clone();
-                if self.scan.scanning || row.local != catalog::Match::Missing {
-                    browser.message = "Finish scanning or review existing matches first".into();
+                if self.scan.scanning {
+                    browser.message = "Library scan in progress. Try again when it finishes".into();
                     return;
                 }
-                let Some(source) = std::env::var_os("VOLNA_LUNA_DIR")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                else {
-                    browser.message = "Set VOLNA_LUNA_DIR to your local Luna FLAC folder".into();
-                    return;
+                match row.local {
+                    catalog::Match::Original(_) => {
+                        browser.message =
+                            "Already local · Ctrl+A adds this track to playback".into();
+                        return;
+                    }
+                    catalog::Match::Missing => {}
+                    _ => {
+                        browser.message = "Review possible local matches before importing".into();
+                        return;
+                    }
+                }
+                let source = match self.paths.luna_downloads() {
+                    Ok(path) => path,
+                    Err(message) => {
+                        browser.message = message.into();
+                        return;
+                    }
                 };
                 let Some(destination) = destination else {
                     browser.message = "Add a music folder first".into();
@@ -2245,6 +2261,7 @@ impl App {
     /// until every transfer reaches a terminal state.
     fn spawn_soulseek_download(&mut self, username: String, files: Vec<(String, u64)>) {
         self.soulseek_download = None;
+        let directory = self.soulseek_download_dir_opt();
         let tx = self.tx.clone();
         let config_dir = self.paths.config_dir.clone();
         let session = self.soulseek_session.clone();
@@ -2268,6 +2285,7 @@ impl App {
                         return;
                     }
                 };
+                let receipts=soulseek::ReceiptCheck::new(directory,&files);
                 let (batch, refused) = match soulseek::enqueue_batch(port, &key, &username, &files)
                 {
                     Ok(value) => value,
@@ -2283,14 +2301,12 @@ impl App {
                     batch: batch.clone(),
                     refused,
                 }));
-                // Transfers reach a terminal state on their own; only a run
-                // of polling errors (slskd restarting, peer vanishing) ends
-                // the wait early.
+                // Never re-submit a POST on failure. Retry only the status read.
                 let mut misses = 0;
                 let mut last_change = Instant::now();
                 let mut previous = None;
                 loop {
-                    match soulseek::poll_batch(port, &key, &batch) {
+                    match soulseek::poll_batch(port, &key, &batch,files.len()-refused,&receipts) {
                         Ok(progress) => {
                             misses = 0;
                             let done = progress.done;
@@ -2313,16 +2329,19 @@ impl App {
                                 break;
                             }
                         }
-                        Err(_) => {
+                        Err(error) => {
                             misses += 1;
-                            if misses >= 5 {
-                                let _ =
-                                    tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Failed {
-                                        batch: Some(batch.clone()),
-                                        message: "Lost contact with slskd while downloading",
-                                    }));
-                                break;
-                            }
+                            let message=match error {
+                                soulseek::PollError::Retry(_) if misses<5=>{
+                                    std::thread::sleep(Duration::from_millis(700 * misses));
+                                    continue;
+                                }
+                                soulseek::PollError::Stop(message) | soulseek::PollError::Retry(message)=>message,
+                            };
+                            let _=tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Failed {
+                                batch:Some(batch.clone()),message
+                            }));
+                            break;
                         }
                     }
                     std::thread::sleep(Duration::from_millis(700));
@@ -2349,6 +2368,7 @@ impl App {
             DownloadUpdate::Progress { batch, progress } => {
                 let done = progress.done;
                 let completed = progress.completed;
+                let unverified = progress.unverified;
                 let failed = progress.failed;
                 let Some(state) = self.soulseek_download.as_mut() else {
                     return;
@@ -2362,6 +2382,7 @@ impl App {
                 if done {
                     self.soulseek_download_busy = false;
                     match (completed, failed) {
+                        _ if unverified>0 => self.toast_warn(format!("Soulseek: {completed} checked, {unverified} unverified, {failed} failed, {refused} refused")),
                         _ if refused > 0 => self.toast_warn(format!(
                             "Soulseek: {completed} ok, {failed} failed, {refused} refused"
                         )),
@@ -2375,13 +2396,18 @@ impl App {
                         )),
                     }
                     self.transfers.finish(&format!(
-                        "{completed} ok, {failed} failed, {refused} refused"
+                        "{completed} checked, {unverified} unverified, {failed} failed, {refused} refused"
                     ));
                     self.rescan_after_download();
                     self.advance_transfers();
                 }
             }
             DownloadUpdate::Failed { batch, message } => {
+                if let (Some(id), Some(active)) = (&batch, &self.soulseek_download)
+                    && (id != &active.batch || active.finished)
+                {
+                    return;
+                }
                 self.soulseek_download_busy = false;
                 let state = self
                     .soulseek_download
@@ -6936,6 +6962,7 @@ mod tests {
         app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Progress {
             batch: "batch-1".into(),
             progress: BatchProgress {
+                unverified: 0,
                 total: 1,
                 completed: 0,
                 failed: 0,
@@ -6950,6 +6977,7 @@ mod tests {
         app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Progress {
             batch: "batch-1".into(),
             progress: BatchProgress {
+                unverified: 0,
                 total: 1,
                 completed: 1,
                 failed: 0,
@@ -6989,6 +7017,7 @@ mod tests {
         app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Progress {
             batch: "batch-1".into(),
             progress: BatchProgress {
+                unverified: 0,
                 total: 1,
                 completed: 1,
                 failed: 0,
@@ -7019,6 +7048,7 @@ mod tests {
         app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Progress {
             batch: "batch-1".into(),
             progress: BatchProgress {
+                unverified: 0,
                 total: 1,
                 completed: 1,
                 failed: 0,

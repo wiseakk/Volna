@@ -48,6 +48,7 @@ pub type SearchResult = Result<Arc<[Hit]>, &'static str>;
 pub struct BatchProgress {
     pub total: usize,
     pub completed: usize,
+    pub unverified: usize,
     pub failed: usize,
     pub bytes: u64,
     pub total_bytes: u64,
@@ -109,6 +110,8 @@ struct Batch {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Transfer {
+    #[serde(default)]
+    filename: String,
     #[serde(default)]
     size: u64,
     #[serde(default)]
@@ -732,7 +735,7 @@ pub fn enqueue_batch(
         429 => return Err("slskd is busy; try again in a moment"),
         _ => return Err("Download failed in slskd; check its web interface"),
     };
-    if response.failures.len() == files.len() {
+    if status == 200 || response.failures.len() >= files.len() {
         return Err("slskd could not queue any of those files");
     }
     let Some(batch) = response.batch else {
@@ -744,75 +747,215 @@ pub fn enqueue_batch(
     Ok((batch.id, response.failures.len()))
 }
 
-/// Fetches one batch with its transfers and folds them into aggregate progress.
-pub fn poll_batch(port: u16, key: &str, batch_id: &str) -> Result<BatchProgress, &'static str> {
-    if !valid_id(batch_id) {
-        return Err("slskd returned an invalid batch ID");
-    }
-    let route = format!("/api/v0/transfers/downloads/batches/{batch_id}");
-    let (status, body) = request_raw(port, key, &route, None)?;
-    if status != 200 {
-        return match status {
-            401 | 403 => Err("slskd denied download status; check the key and its ReadWrite role"),
-            404 => Err("slskd no longer tracks that download"),
-            _ => Err("Download status failed in slskd; check its web interface"),
-        };
-    }
-    let batch: Batch = serde_json::from_slice(&body).map_err(|_| "Invalid slskd response")?;
-    Ok(batch_progress(&batch))
+/// A successful network transfer may precede slskd's move out of incomplete/.
+/// Compare the destination before and after the batch without trusting remote paths.
+pub struct ReceiptCheck {
+    root: Option<std::path::PathBuf>,
+    requested: std::collections::HashMap<String, u64>,
+    before: std::collections::HashMap<std::path::PathBuf, (i64, u32, u64)>,
 }
 
-/// slskd serializes TransferStates as comma-separated flag names; classify
-/// each transfer as completed, failed, or still moving through the queue.
-///
-/// slskd retries failed downloads on its own (default 3 attempts with seconds
-/// of backoff); while it waits between attempts the transfer persists as
-/// `Queued, Locally` and stays pending here. slskd 0.26.2 also tries to
-/// rewrite a failed-but-retryable `Completed` state to `Queued, Locally`, but
-/// a duplicate mapping call overwrites that rewrite, so a millisecond-wide
-/// window can briefly show a terminal state while retries remain. slskd's own
-/// web UI reads the same records and has the same exposure; there is no
-/// reliable client-side signal separating that window from a final failure,
-/// so we accept it.
-fn batch_progress(batch: &Batch) -> BatchProgress {
-    let mut progress = BatchProgress {
-        total: 0,
-        completed: 0,
-        failed: 0,
-        bytes: 0,
-        total_bytes: 0,
-        speed: 0.0,
-        done: true,
-    };
-    for transfer in &batch.transfers {
-        if transfer.removed {
-            continue;
+impl ReceiptCheck {
+    pub fn new(root: Option<std::path::PathBuf>, files: &[(String, u64)]) -> Self {
+        let mut check = Self {
+            root,
+            requested: files.iter().cloned().collect(),
+            before: Default::default(),
+        };
+        check.before = check.snapshot();
+        check
+    }
+
+    fn snapshot(&self) -> std::collections::HashMap<std::path::PathBuf, (i64, u32, u64)> {
+        let Some(root) = &self.root else {
+            return Default::default();
+        };
+        let names: std::collections::HashSet<_> = self
+            .requested
+            .keys()
+            .filter_map(|s| s.rsplit(['/', '\\']).next())
+            .collect();
+        let incomplete = root.join("incomplete");
+        crate::library::collect_audio_files(std::slice::from_ref(root))
+            .into_iter()
+            .filter(|path| {
+                !path.starts_with(&incomplete)
+                    && path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| names.contains(n))
+                    && !path.is_symlink()
+            })
+            .filter_map(|path| crate::library::file_mtime(&path).map(|metadata| (path, metadata)))
+            .collect()
+    }
+
+    fn verify(&self, batch: &Batch, progress: &mut BatchProgress) {
+        if self.root.is_none() {
+            progress.unverified = progress.completed;
+            progress.completed = 0;
+            return;
         }
-        progress.total += 1;
-        progress.total_bytes = progress.total_bytes.saturating_add(transfer.size);
-        let mut failed = false;
-        let mut completed = false;
+        let pending: Vec<_> = batch
+            .transfers
+            .iter()
+            .filter(|t| t.outcome() == Outcome::Complete)
+            .collect();
+        let mut found = Vec::new();
+        for attempt in 0..5 {
+            let after = self.snapshot();
+            found.clear();
+            for transfer in &pending {
+                let Some(size) = self.requested.get(&transfer.filename) else {
+                    continue;
+                };
+                if *size != 0 && *size != transfer.size {
+                    continue;
+                }
+                let name = transfer.filename.rsplit(['/', '\\']).next().unwrap_or("");
+                let mut candidates = after.iter().filter(|(path, meta)| {
+                    path.file_name().and_then(|s| s.to_str()) == Some(name)
+                        && meta.2 == transfer.size
+                        && self.before.get(*path) != Some(*meta)
+                });
+                if let Some((path, _)) = candidates.next()
+                    && candidates.next().is_none()
+                {
+                    found.push(path.clone());
+                }
+            }
+            if found.len() == pending.len() || attempt == 4 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+
+        progress.unverified = progress.completed;
+        progress.completed = 0;
+        for path in &found {
+            if found.iter().filter(|p| *p == path).count() != 1 {
+                continue;
+            }
+            let Some(track) = crate::library::read_track_from_path(path) else {
+                progress.unverified -= 1;
+                progress.failed += 1;
+                continue;
+            };
+            if track.format == "FLAC" {
+                match crate::library::check_flac(path) {
+                    Ok(()) => (),
+                    Err(crate::library::FlacError::Unavailable) => continue,
+                    Err(crate::library::FlacError::Invalid) => {
+                        progress.unverified -= 1;
+                        progress.failed += 1;
+                        continue;
+                    }
+                }
+            }
+            progress.unverified -= 1;
+            progress.completed += 1;
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum Outcome {
+    Pending,
+    Complete,
+    Failed,
+}
+
+impl Transfer {
+    fn outcome(&self) -> Outcome {
+        if self.removed {
+            return Outcome::Failed;
+        }
+        let mut succeeded = false;
         let mut pending = false;
-        for state in transfer.state.split(',') {
-            match state.trim() {
-                "Completed" | "Succeeded" => completed = true,
-                "Cancelled" | "TimedOut" | "Errored" | "Rejected" | "Aborted" => failed = true,
-                "Requested" | "Queued" | "Initializing" | "InProgress" => pending = true,
-                // None/Locally/Remotely and anything unknown: keep waiting.
+        for state in self.state.split(',').map(str::trim) {
+            match state {
+                "Succeeded" => succeeded = true,
+                "Completed" => (),
+                "Cancelled" | "TimedOut" | "Errored" | "Rejected" | "Aborted" => {
+                    return Outcome::Failed;
+                }
                 _ => pending = true,
             }
         }
-        let received = transfer.bytes_transferred.min(transfer.size);
-        if failed {
-            progress.failed += 1;
-            progress.bytes = progress.bytes.saturating_add(received);
-        } else if completed && !pending {
-            progress.completed += 1;
-            progress.bytes = progress.bytes.saturating_add(transfer.size);
+        if pending || !succeeded {
+            Outcome::Pending
+        } else if self.size == 0 || self.bytes_transferred != self.size {
+            Outcome::Failed
         } else {
-            progress.done = false;
-            progress.bytes = progress.bytes.saturating_add(received);
-            progress.speed += transfer.average_speed;
+            Outcome::Complete
+        }
+    }
+}
+
+pub enum PollError {
+    Retry(&'static str),
+    Stop(&'static str),
+}
+
+/// Polling is idempotent. Only transient failures are eligible for another GET.
+pub fn poll_batch(
+    port: u16,
+    key: &str,
+    batch_id: &str,
+    expected: usize,
+    receipts: &ReceiptCheck,
+) -> Result<BatchProgress, PollError> {
+    use PollError::{Retry, Stop};
+    if !valid_id(batch_id) {
+        return Err(Stop("Invalid download ID"));
+    }
+    let route = format!("/api/v0/transfers/downloads/batches/{batch_id}");
+    let (status, body) = request_raw(port, key, &route, None).map_err(Retry)?;
+    match status {
+        200 => (),
+        401 | 403 => return Err(Stop("slskd denied status access. Check the API key")),
+        404 => return Err(Retry("slskd no longer tracks this download")),
+        429 | 500..=599 => return Err(Retry("slskd temporarily unavailable")),
+        _ => return Err(Stop("Unexpected slskd status response")),
+    }
+    let batch: Batch =
+        serde_json::from_slice(&body).map_err(|_| Retry("Invalid slskd response"))?;
+    if batch.id != batch_id {
+        return Err(Stop("slskd returned a different batch ID"));
+    }
+    if batch.transfers.len() != expected || expected == 0 {
+        return Err(Retry("Batch incomplete in slskd. Check transfer status"));
+    }
+    let mut progress = batch_progress(&batch);
+    if progress.done && progress.completed > 0 {
+        receipts.verify(&batch, &mut progress);
+    }
+    Ok(progress)
+}
+
+fn batch_progress(batch: &Batch) -> BatchProgress {
+    let mut progress = BatchProgress {
+        total: batch.transfers.len(),
+        completed: 0,
+        failed: 0,
+        unverified: 0,
+        bytes: 0,
+        total_bytes: 0,
+        speed: 0.0,
+        done: !batch.transfers.is_empty(),
+    };
+    for transfer in &batch.transfers {
+        progress.total_bytes = progress.total_bytes.saturating_add(transfer.size);
+        progress.bytes = progress
+            .bytes
+            .saturating_add(transfer.bytes_transferred.min(transfer.size));
+        match transfer.outcome() {
+            Outcome::Failed => progress.failed += 1,
+            Outcome::Complete => progress.completed += 1,
+            Outcome::Pending => {
+                progress.done = false;
+                progress.speed += transfer.average_speed;
+            }
         }
     }
     progress
@@ -1163,13 +1306,29 @@ mod tests {
         )
         .unwrap();
         let progress = batch_progress(&batch);
-        assert_eq!(progress.total, 4);
+        assert_eq!(progress.total, 5);
         assert_eq!(progress.completed, 1);
-        assert_eq!(progress.failed, 1);
+        assert_eq!(progress.failed, 2);
         assert_eq!(progress.bytes, 160);
-        assert_eq!(progress.total_bytes, 1000);
+        assert_eq!(progress.total_bytes, 1500);
         assert_eq!(progress.speed, 1024.0);
         assert!(!progress.done);
+    }
+
+    #[test]
+    fn empty_batches_and_short_writes_never_report_success() {
+        let mut batch: Batch = serde_json::from_str(r#"{"id":"test"}"#).unwrap();
+        assert!(!batch_progress(&batch).done);
+        batch.transfers.push(
+            serde_json::from_str(
+                r#"{"size":200,"bytesTransferred":100,"state":"Completed, Succeeded"}"#,
+            )
+            .unwrap(),
+        );
+        let progress = batch_progress(&batch);
+        assert!(progress.done);
+        assert_eq!((progress.completed, progress.failed), (0, 1));
+        assert_eq!(progress.bytes, 100);
     }
 
     #[test]
