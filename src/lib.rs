@@ -15,6 +15,7 @@ pub mod mpris;
 pub mod online;
 pub mod player;
 pub mod radio;
+pub mod soulseek;
 pub mod terminal;
 pub mod ui;
 pub mod util;

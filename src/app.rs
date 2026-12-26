@@ -11,6 +11,7 @@ use crate::lyrics::{LyricLoad, Lyrics, LyricsEvent};
 use crate::mix::{MixEntry, known_recording, make_mix, make_random_mix};
 use crate::model::{Track, TrackSource};
 use crate::player::{DefaultResolver, FadeDirection, MediaResolver, Player, PlayerEvent};
+use crate::soulseek::{self, BatchProgress, SearchResult, managed};
 use crate::terminal::CellSize;
 use crate::util::{compress_home, expand_tilde};
 use crate::visualizer::VisualizerHandle;
@@ -62,10 +63,38 @@ pub enum AppEvent {
     Scan(ScanEvent),
     Cover(CoverEvent),
     Lyrics(LyricsEvent),
+    Soulseek(SearchResult),
+    SoulseekLogin(managed::LoginResult),
+    SoulseekDownload(DownloadUpdate),
     /// Smoothed spectrum bands plus the capture worker's monotonic emission
     /// instant (`None` for synthetic events in tests), used by the
     /// `VOLNA_VIS_TIMING` live-latency measurement.
     Audio(Vec<f32>, Option<Instant>),
+}
+
+/// One step of a download worker: queued, moving through slskd, or broken.
+#[derive(Clone, Debug)]
+pub enum DownloadUpdate {
+    Queued { batch: String, refused: usize },
+    Progress {
+        batch: String,
+        progress: BatchProgress,
+    },
+    Failed {
+        batch: Option<String>,
+        message: &'static str,
+    },
+}
+
+/// Aggregate state of the download Volna is tracking, shown in the search modal.
+#[derive(Clone, Debug)]
+pub struct SoulseekDownload {
+    pub batch: String,
+    /// Files slskd refused to queue (already queued, locked or errored).
+    pub refused: usize,
+    pub progress: Option<BatchProgress>,
+    pub finished: bool,
+    pub error: Option<&'static str>,
 }
 
 #[derive(Clone, Debug)]
@@ -173,6 +202,25 @@ pub enum Modal {
     AddFolder {
         input: String,
     },
+    SoulseekLogin {
+        credentials: managed::Credentials,
+        secret_field: bool,
+        remember: bool,
+        waiting: bool,
+        error: Option<&'static str>,
+    },
+    Soulseek {
+        query: String,
+        waiting: bool,
+        response: Option<SearchResult>,
+        scroll: usize,
+        /// Index of the result the download key acts on.
+        selected: usize,
+    },
+    /// Path input for the Soulseek download folder setting.
+    SoulseekDir {
+        input: String,
+    },
     CrateMix {
         seed_id: Option<String>,
         entropy: u64,
@@ -205,6 +253,7 @@ pub enum SettingsRow {
     Folder(usize),
     AddFolder,
     Rescan,
+    SoulseekDir,
     Help,
 }
 
@@ -516,6 +565,13 @@ pub struct App {
     pub mpv_error: Option<String>,
     pub scan: ScanStatus,
     pub modal: Option<Modal>,
+    soulseek_busy: bool,
+    soulseek_session: Option<std::sync::Arc<managed::Session>>,
+    soulseek_login_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Download the current search modal shows progress for, if any.
+    pub soulseek_download: Option<SoulseekDownload>,
+    /// A download worker is running; slskd accepts one batch at a time.
+    soulseek_download_busy: bool,
     pub toast: Option<Toast>,
     pub tick: u64,
     pub should_quit: bool,
@@ -668,6 +724,11 @@ impl App {
             mpv_error: None,
             scan: ScanStatus::default(),
             modal: None,
+            soulseek_busy: false,
+            soulseek_session: None,
+            soulseek_login_cancel: None,
+            soulseek_download: None,
+            soulseek_download_busy: false,
             toast: None,
             tick: 0,
             should_quit: false,
@@ -885,6 +946,7 @@ impl App {
         }
         rows.push(SettingsRow::AddFolder);
         rows.push(SettingsRow::Rescan);
+        rows.push(SettingsRow::SoulseekDir);
         rows.push(SettingsRow::Help);
         rows
     }
@@ -1038,6 +1100,49 @@ impl App {
             AppEvent::Player(event) => self.handle_player_event(event),
             AppEvent::Scan(event) => self.handle_scan_event(event),
             AppEvent::Cover(event) => self.handle_cover_event(event),
+            AppEvent::SoulseekLogin(result) => {
+                self.soulseek_busy = false;
+                self.soulseek_login_cancel = None;
+                if let Some(Modal::SoulseekLogin {
+                    waiting,
+                    error,
+                    remember,
+                    ..
+                }) = &mut self.modal
+                    && *waiting
+                {
+                    *waiting = false;
+                    match result {
+                        Ok((session, saved)) => {
+                            let save_failed = *remember && !saved;
+                            self.soulseek_session = Some(std::sync::Arc::new(session));
+                            self.show_soulseek_search();
+                            if save_failed {
+                                self.toast_info(
+                                    "Keyring unavailable; signed in for this session only",
+                                );
+                            }
+                        }
+                        Err(message) => *error = Some(message),
+                    }
+                } else {
+                    return;
+                }
+            }
+            AppEvent::Soulseek(result) => {
+                self.soulseek_busy = false;
+                if let Some(Modal::Soulseek {
+                    waiting, response, ..
+                }) = &mut self.modal
+                    && *waiting
+                {
+                    *waiting = false;
+                    *response = Some(result);
+                } else {
+                    return;
+                }
+            }
+            AppEvent::SoulseekDownload(update) => self.handle_soulseek_download(update),
         }
         self.redraw_requested = true;
     }
@@ -1080,6 +1185,16 @@ impl App {
                 editing_key
             };
             self.handle_modal_key(modal_key, ctrl, alt);
+            return;
+        }
+        if key.code == KeyCode::F(6) && !ctrl && !alt && key.kind == KeyEventKind::Press {
+            if self.soulseek_session.is_some()
+                || soulseek::external_selected(&self.paths.config_dir)
+            {
+                self.show_soulseek_search();
+            } else {
+                self.show_soulseek_login(true);
+            }
             return;
         }
         if self.search_focused {
@@ -1284,6 +1399,10 @@ impl App {
     }
 
     fn handle_modal_key(&mut self, key: KeyEvent, ctrl: bool, alt: bool) {
+        if matches!(self.modal, Some(Modal::SoulseekLogin { .. })) {
+            self.handle_soulseek_login_key(key, ctrl, alt);
+            return;
+        }
         let Some(modal) = self.modal.clone() else {
             return;
         };
@@ -1349,6 +1468,8 @@ impl App {
                 }
                 _ => {}
             },
+            Modal::SoulseekLogin { .. } => unreachable!("checked above"),
+            Modal::Soulseek { .. } => self.handle_soulseek_key(key, ctrl, alt),
             Modal::AddFolder { mut input } => match key.code {
                 KeyCode::Esc => self.modal = None,
                 KeyCode::Enter => self.submit_add_folder(&input),
@@ -1366,6 +1487,455 @@ impl App {
                 }
                 _ => {}
             },
+            Modal::SoulseekDir { mut input } => match key.code {
+                KeyCode::Esc => self.modal = None,
+                KeyCode::Enter => self.submit_soulseek_dir(&input),
+                KeyCode::Backspace => {
+                    input.pop();
+                    self.modal = Some(Modal::SoulseekDir { input });
+                }
+                KeyCode::Char('u') if ctrl => {
+                    input.clear();
+                    self.modal = Some(Modal::SoulseekDir { input });
+                }
+                KeyCode::Char(c) if !ctrl && !alt => {
+                    input.push(c);
+                    self.modal = Some(Modal::SoulseekDir { input });
+                }
+                _ => {}
+            },
+        }
+    }
+
+    fn show_soulseek_search(&mut self) {
+        self.modal = Some(Modal::Soulseek {
+            query: String::new(),
+            waiting: false,
+            response: None,
+            scroll: 0,
+            selected: 0,
+        });
+        self.invalidate_hits();
+    }
+
+    /// Download folder Volna knows about: the configured override, or the
+    /// managed session's default. An external slskd without an override
+    /// decides for itself, so the folder stays unknown.
+    fn soulseek_download_dir_opt(&self) -> Option<PathBuf> {
+        if let Some(dir) = &self.config.soulseek_download_dir {
+            return Some(expand_tilde(&dir.to_string_lossy()));
+        }
+        self.soulseek_session
+            .as_ref()
+            .map(|_| self.paths.default_soulseek_downloads())
+    }
+
+    /// Folder handed to the bundled slskd at login; always resolvable.
+    fn soulseek_download_dir(&self) -> PathBuf {
+        self.soulseek_download_dir_opt()
+            .unwrap_or_else(|| self.paths.default_soulseek_downloads())
+    }
+
+    fn show_soulseek_login(&mut self, load_saved: bool) {
+        self.modal = Some(Modal::SoulseekLogin {
+            credentials: managed::Credentials::default(),
+            secret_field: false,
+            remember: false,
+            waiting: false,
+            error: None,
+        });
+        self.invalidate_hits();
+        if load_saved && managed::has_saved(&self.paths.config_dir) && managed::backend().is_some()
+        {
+            self.begin_soulseek_login(None, false);
+        }
+    }
+
+    fn begin_soulseek_login(&mut self, credentials: Option<managed::Credentials>, remember: bool) {
+        let download_dir = self.soulseek_download_dir();
+        let Some(Modal::SoulseekLogin { waiting, error, .. }) = &mut self.modal else {
+            return;
+        };
+        if self.soulseek_busy {
+            *error = Some("Previous Soulseek request still running");
+            return;
+        }
+        let tx = self.tx.clone();
+        let config = self.paths.config_dir.clone();
+        let cache = self.paths.cache_dir.clone();
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_cancel = cancelled.clone();
+        if std::thread::Builder::new()
+            .name("volna-soulseek-login".into())
+            .spawn(move || {
+                let result = managed::connect(
+                    credentials,
+                    remember,
+                    &config,
+                    &cache,
+                    &download_dir,
+                    &worker_cancel,
+                );
+                // Linux parent-death is tied to the spawning thread, not only
+                // the process. Keep that thread alive until the session drops.
+                let (keep_parent, until_drop) = std::sync::mpsc::channel();
+                let result = result.map(|(mut session, saved)| {
+                    session.parent_lifetime = Some(keep_parent);
+                    (session, saved)
+                });
+                if tx.send(AppEvent::SoulseekLogin(result)).is_ok() {
+                    let _ = until_drop.recv();
+                }
+            })
+            .is_ok()
+        {
+            self.soulseek_login_cancel = Some(cancelled);
+            self.soulseek_busy = true;
+            *waiting = true;
+            *error = None;
+        } else {
+            *error = Some("Could not start Soulseek login");
+        }
+    }
+
+    fn handle_soulseek_login_key(&mut self, key: KeyEvent, ctrl: bool, alt: bool) {
+        if key.code == KeyCode::Esc {
+            if let Some(cancelled) = self.soulseek_login_cancel.take() {
+                cancelled.store(true, std::sync::atomic::Ordering::Release);
+            }
+            self.modal = None;
+            self.invalidate_hits();
+            return;
+        }
+        let Some(Modal::SoulseekLogin {
+            credentials,
+            secret_field,
+            remember,
+            waiting,
+            error,
+        }) = &mut self.modal
+        else {
+            return;
+        };
+        if *waiting {
+            return;
+        }
+        match key.code {
+            KeyCode::Tab | KeyCode::BackTab => *secret_field = !*secret_field,
+            KeyCode::F(2) if key.kind == KeyEventKind::Press => *remember = !*remember,
+            KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                if credentials.username.trim().is_empty() {
+                    *error = Some("Enter your Soulseek login");
+                } else if !*secret_field && credentials.password.is_empty() {
+                    *secret_field = true;
+                } else if credentials.password.is_empty() {
+                    *error = Some("Enter your Soulseek password");
+                } else {
+                    let remember = *remember;
+                    let creds = managed::Credentials {
+                        username: credentials.username.trim().to_owned(),
+                        password: std::mem::take(&mut credentials.password),
+                    };
+                    self.begin_soulseek_login(Some(creds), remember);
+                }
+            }
+            code => {
+                let field = if *secret_field {
+                    &mut credentials.password
+                } else {
+                    &mut credentials.username
+                };
+                match code {
+                    KeyCode::Backspace => {
+                        field.pop();
+                    }
+                    KeyCode::Char('u') if ctrl && !alt => field.clear(),
+                    KeyCode::Char(c) if !ctrl && !alt && !c.is_control() && field.len() < 255 => {
+                        field.push(c)
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn handle_soulseek_key(&mut self, key: KeyEvent, ctrl: bool, alt: bool) {
+        if ctrl
+            && key.code == KeyCode::Char('l')
+            && self.soulseek_session.is_some()
+            && !self.soulseek_busy
+        {
+            self.soulseek_session = None;
+            self.show_soulseek_login(false);
+            return;
+        }
+        if key.code == KeyCode::Esc {
+            self.modal = None;
+            self.invalidate_hits();
+            return;
+        }
+        let Some(Modal::Soulseek {
+            query,
+            waiting,
+            response,
+            scroll,
+            selected,
+        }) = &mut self.modal
+        else {
+            return;
+        };
+        match key.code {
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
+                let step = match key.code {
+                    KeyCode::Up => -1,
+                    KeyCode::Down => 1,
+                    KeyCode::PageUp => -7,
+                    _ => 7,
+                };
+                self.move_soulseek_selection(step);
+            }
+            KeyCode::Home => self.move_soulseek_selection(isize::MIN),
+            KeyCode::End => self.move_soulseek_selection(isize::MAX),
+            // Plain 'd' types into the query; the download key keeps Ctrl.
+            KeyCode::Char('d') if ctrl && !alt && key.kind == KeyEventKind::Press => {
+                self.start_soulseek_download();
+            }
+            KeyCode::Enter if !*waiting && key.kind == KeyEventKind::Press => {
+                let search = query.trim().to_owned();
+                if search.chars().count() < 2 {
+                    *response = Some(Err("Enter at least 2 characters"));
+                    return;
+                }
+                if self.soulseek_busy {
+                    *response = Some(Err("Previous search still running; try again shortly"));
+                    return;
+                }
+                let tx = self.tx.clone();
+                let config_dir = self.paths.config_dir.clone();
+                let session = self.soulseek_session.clone();
+                let worker = std::thread::Builder::new()
+                    .name("volna-soulseek".into())
+                    .spawn(move || {
+                        let result = match session {
+                            Some(session) => session.search(&search),
+                            None => soulseek::search(&search, &config_dir),
+                        };
+                        let _ = tx.send(AppEvent::Soulseek(result));
+                    });
+                *scroll = 0;
+                *selected = 0;
+                if worker.is_ok() {
+                    self.soulseek_busy = true;
+                    *waiting = true;
+                    *response = None;
+                } else {
+                    *response = Some(Err("Could not start Soulseek search"));
+                }
+            }
+            KeyCode::Backspace if !*waiting => {
+                query.pop();
+            }
+            KeyCode::Char('u') if ctrl && !alt && !*waiting => query.clear(),
+            KeyCode::Char(c)
+                if !ctrl
+                    && !alt
+                    && !*waiting
+                    && !c.is_control()
+                    && query.chars().count() < soulseek::QUERY_LIMIT =>
+            {
+                query.push(c)
+            }
+            _ => {}
+        }
+    }
+
+    /// Moves the download cursor over the results; the visible window
+    /// follows the cursor and the modal clamps it to the rendered rows.
+    fn move_soulseek_selection(&mut self, delta: isize) {
+        if let Some(Modal::Soulseek {
+            selected,
+            scroll,
+            response: Some(Ok(hits)),
+            ..
+        }) = &mut self.modal
+        {
+            let last = hits.len().saturating_sub(1) as isize;
+            *selected = ((*selected as isize) + delta).clamp(0, last) as usize;
+            *scroll = *selected;
+        }
+    }
+
+    /// Queues the selected result with slskd and polls the batch until every
+    /// transfer reaches a terminal state. One download at a time: slskd and
+    /// the progress display both track a single batch.
+    fn start_soulseek_download(&mut self) {
+        let Some(Modal::Soulseek {
+            selected,
+            response: Some(Ok(hits)),
+            ..
+        }) = &self.modal
+        else {
+            return;
+        };
+        if self.soulseek_download_busy {
+            self.toast_warn("A Soulseek download is already running");
+            return;
+        }
+        let Some(hit) = hits.get(*selected) else {
+            return;
+        };
+        if hit.username.is_empty() {
+            self.toast_warn("That result has no peer to download from");
+            return;
+        }
+        self.soulseek_download = None;
+        let tx = self.tx.clone();
+        let config_dir = self.paths.config_dir.clone();
+        let session = self.soulseek_session.clone();
+        let username = hit.username.clone();
+        let file = (hit.remote.clone(), hit.size);
+        let worker = std::thread::Builder::new()
+            .name("volna-soulseek-download".into())
+            .spawn(move || {
+                // Managed sessions know their own endpoint; external mode
+                // reads port and key from the environment or config, exactly
+                // like the search worker.
+                let endpoint = match &session {
+                    Some(session) => Ok(session.endpoint()),
+                    None => soulseek::endpoint(&config_dir),
+                };
+                let (port, key) = match endpoint {
+                    Ok(endpoint) => endpoint,
+                    Err(message) => {
+                        let _ = tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Failed {
+                            batch: None,
+                            message,
+                        }));
+                        return;
+                    }
+                };
+                let (batch, refused) =
+                    match soulseek::enqueue_batch(port, &key, &username, &[file]) {
+                        Ok(value) => value,
+                        Err(message) => {
+                            let _ = tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Failed {
+                                batch: None,
+                                message,
+                            }));
+                            return;
+                        }
+                    };
+                let _ = tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Queued {
+                    batch: batch.clone(),
+                    refused,
+                }));
+                // Transfers reach a terminal state on their own; only a run
+                // of polling errors (slskd restarting, peer vanishing) ends
+                // the wait early.
+                let mut misses = 0;
+                loop {
+                    match soulseek::poll_batch(port, &key, &batch) {
+                        Ok(progress) => {
+                            misses = 0;
+                            let done = progress.done;
+                            let _ = tx.send(AppEvent::SoulseekDownload(
+                                DownloadUpdate::Progress {
+                                    batch: batch.clone(),
+                                    progress,
+                                },
+                            ));
+                            if done {
+                                break;
+                            }
+                        }
+                        Err(_) => {
+                            misses += 1;
+                            if misses >= 5 {
+                                let _ = tx.send(AppEvent::SoulseekDownload(
+                                    DownloadUpdate::Failed {
+                                        batch: Some(batch.clone()),
+                                        message: "Lost contact with slskd while downloading",
+                                    },
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(700));
+                }
+            });
+        if worker.is_ok() {
+            self.soulseek_download_busy = true;
+        } else {
+            self.toast_error("Could not start the Soulseek download");
+        }
+    }
+
+    fn handle_soulseek_download(&mut self, update: DownloadUpdate) {
+        match update {
+            DownloadUpdate::Queued { batch, refused } => {
+                self.soulseek_download = Some(SoulseekDownload {
+                    batch,
+                    refused,
+                    progress: None,
+                    finished: false,
+                    error: None,
+                });
+            }
+            DownloadUpdate::Progress { batch, progress } => {
+                let done = progress.done;
+                let completed = progress.completed;
+                let failed = progress.failed;
+                if let Some(state) = &mut self.soulseek_download {
+                    if state.batch == batch {
+                        state.progress = Some(progress);
+                        state.finished = done;
+                    }
+                }
+                if done {
+                    self.soulseek_download_busy = false;
+                    match (completed, failed) {
+                        (0, 0) => self.toast_warn("Soulseek download ended without transfers"),
+                        (_, 0) => self.toast_success(format!(
+                            "Downloaded {completed} {} from Soulseek",
+                            if completed == 1 { "file" } else { "files" }
+                        )),
+                        (completed, failed) => self.toast_warn(format!(
+                            "Soulseek download finished: {completed} ok, {failed} failed"
+                        )),
+                    }
+                    self.rescan_after_download();
+                }
+            }
+            DownloadUpdate::Failed { batch, message } => {
+                self.soulseek_download_busy = false;
+                let state = self.soulseek_download.get_or_insert_with(|| SoulseekDownload {
+                    batch: batch.clone().unwrap_or_default(),
+                    refused: 0,
+                    progress: None,
+                    finished: false,
+                    error: None,
+                });
+                if batch.as_deref().is_none_or(|batch| batch == state.batch) {
+                    state.finished = true;
+                    state.error = Some(message);
+                }
+                self.toast_error(message);
+            }
+        }
+    }
+
+    /// Rescans the library when downloads landed in a folder it watches; the
+    /// cached scan picks up only the new files.
+    fn rescan_after_download(&mut self) {
+        let Some(dir) = self.soulseek_download_dir_opt() else {
+            return;
+        };
+        if !self.effective_music_dirs().iter().any(|root| root == &dir) {
+            return;
+        }
+        if !self.start_scan(false) {
+            self.pending_scan_force = Some(false);
         }
     }
 
@@ -1823,6 +2393,14 @@ impl App {
             match event.kind {
                 MouseEventKind::ScrollDown => self.scroll_help(3),
                 MouseEventKind::ScrollUp => self.scroll_help(-3),
+                _ => {}
+            }
+            return;
+        }
+        if let Some(Modal::Soulseek { .. }) = self.modal {
+            match event.kind {
+                MouseEventKind::ScrollDown => self.move_soulseek_selection(3),
+                MouseEventKind::ScrollUp => self.move_soulseek_selection(-3),
                 _ => {}
             }
             return;
@@ -2445,20 +3023,18 @@ impl App {
         }
     }
 
+    pub(crate) fn uses_cover_theme(&self) -> bool {
+        self.config.theme == "dynamic" || (self.config.theme == "from_cover" && self.focus_mode)
+    }
+
     pub fn apply_theme(&mut self) {
         let base = Theme::resolve(&self.config.theme, &self.config.colors);
-        match self.config.theme.as_str() {
-            "dynamic" => self.theme = Theme::from_palette(&self.cover_palette, &base),
-            // "from_cover" recolours Focus Mode only: while Focus is open the
-            // whole interface takes one palette from the artwork (darkened so
-            // text stays readable). Outside Focus — or without a palette — the
-            // resolved preset stands, so cover changes never touch the normal
-            // theme and leaving Focus restores it.
-            "from_cover" if self.focus_mode => {
-                self.theme = Theme::from_palette(&self.cover_palette, &base);
-            }
-            _ => self.theme = base,
-        }
+        // From cover recolours Focus only. A fixed theme always ignores artwork.
+        self.theme = if self.uses_cover_theme() {
+            Theme::from_palette(&self.cover_palette, &base)
+        } else {
+            base
+        };
     }
 
     fn cycle_theme(&mut self, step: i32) {
@@ -2835,6 +3411,41 @@ impl App {
         }
     }
 
+    /// Sets the Soulseek download folder. An empty input removes the
+    /// override and restores the default folder under the data directory.
+    fn submit_soulseek_dir(&mut self, input: &str) {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            self.config.soulseek_download_dir = None;
+            self.save_config();
+            self.modal = None;
+            self.toast_success("Soulseek downloads use the default folder");
+            return;
+        }
+        let expanded = expand_tilde(trimmed);
+        let absolute = if expanded.is_absolute() {
+            expanded
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(&expanded))
+                .unwrap_or(expanded)
+        };
+        // Downloads land in a fresh folder more often than in a music
+        // library, so a missing directory is created instead of rejected.
+        if std::fs::create_dir_all(&absolute).is_err() {
+            self.toast_error(format!(
+                "Could not use folder: {}",
+                compress_home(&absolute)
+            ));
+            return;
+        }
+        let display = compress_home(&absolute);
+        self.config.soulseek_download_dir = Some(PathBuf::from(&display));
+        self.save_config();
+        self.modal = None;
+        self.toast_success(format!("Soulseek downloads: {display}"));
+    }
+
     fn remove_music_folder(&mut self, index: usize) {
         if let Some(dirs) = &mut self.session_dirs {
             if index >= dirs.len() {
@@ -2930,6 +3541,15 @@ impl App {
                 } else {
                     self.toast_info("Scan already in progress");
                 }
+            }
+            SettingsRow::SoulseekDir => {
+                let input = self
+                    .config
+                    .soulseek_download_dir
+                    .as_ref()
+                    .map(|dir| compress_home(dir))
+                    .unwrap_or_default();
+                self.modal = Some(Modal::SoulseekDir { input });
             }
             SettingsRow::Help => self.open_help(),
         }
@@ -4643,7 +5263,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let empty_music = base.join("music");
         std::fs::create_dir_all(&empty_music).unwrap();
-        let paths = Paths::with_base(base.join("config"), base.join("cache"));
+        let paths = Paths::with_base(
+            base.join("config"),
+            base.join("cache"),
+            base.join("data"),
+        );
         let (tx, rx) = channel();
         let app = App::new(paths, Config::default(), Some(vec![empty_music]), false, tx);
         wait_for_scan(&rx);
@@ -5067,7 +5691,11 @@ mod tests {
         base: &std::path::Path,
         state: &PersistedState,
     ) -> (App, Receiver<AppEvent>, PathBuf) {
-        let paths = Paths::with_base(base.join("config"), base.join("cache"));
+        let paths = Paths::with_base(
+            base.join("config"),
+            base.join("cache"),
+            base.join("data"),
+        );
         let state_file = paths.state_file();
         state.save(&state_file).unwrap();
         let music = base.join("music");
@@ -5260,7 +5888,11 @@ mod tests {
                 });
             }
         }
-        let paths = Paths::with_base(base.join("config"), base.join("cache"));
+        let paths = Paths::with_base(
+            base.join("config"),
+            base.join("cache"),
+            base.join("data"),
+        );
         save_cache(&paths.cache_file(), &entries).unwrap();
 
         let state = PersistedState {
@@ -5404,7 +6036,11 @@ mod tests {
         // Point the session at an empty folder, e.g. an unavailable mount.
         let empty = base.join("empty");
         std::fs::create_dir_all(&empty).unwrap();
-        let paths = Paths::with_base(base.join("config"), base.join("cache"));
+        let paths = Paths::with_base(
+            base.join("config"),
+            base.join("cache"),
+            base.join("data"),
+        );
         let state_file = paths.state_file();
         state.save(&state_file).unwrap();
         let (tx, rx) = channel();
@@ -5514,6 +6150,213 @@ mod tests {
         assert!(app.favorites.is_empty());
         assert!(app.filtered.tracks.is_empty());
         assert!(app.queue.is_empty() && app.current.is_none());
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn closing_soulseek_discards_late_results_without_touching_playback() {
+        let (mut app, base) = test_app("soulseek-stale");
+        app.queue = sample_tracks();
+        app.current = Some(2);
+        app.search = "Local filter".into();
+        app.search_focused = true;
+        app.show_soulseek_search();
+        app.soulseek_busy = true;
+        if let Some(Modal::Soulseek { waiting, .. }) = &mut app.modal {
+            *waiting = true;
+        } else {
+            panic!("F6 should open Soulseek");
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.show_soulseek_search();
+        app.handle_event(AppEvent::Soulseek(Err("late search")));
+        assert!(matches!(
+            app.modal,
+            Some(Modal::Soulseek { response: None, .. })
+        ));
+        assert!(!app.soulseek_busy);
+        assert_eq!(app.queue.len(), 5);
+        assert_eq!(app.current, Some(2));
+        assert_eq!(app.search, "Local filter");
+        finish(&mut app, base);
+    }
+
+    fn soulseek_hits(count: usize) -> std::sync::Arc<[soulseek::Hit]> {
+        (0..count)
+            .map(|idx| soulseek::Hit {
+                name: format!("track {idx}"),
+                size: 1024,
+                remote: format!("music/track {idx}.flac"),
+                username: "peer".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn soulseek_selection_moves_with_keys_and_clamps_to_results() {
+        let (mut app, base) = test_app("soulseek-selection");
+        app.show_soulseek_search();
+        if let Some(Modal::Soulseek { response, .. }) = &mut app.modal {
+            *response = Some(Ok(soulseek_hits(3)));
+        } else {
+            panic!("F6 should open Soulseek");
+        }
+        let selected = |app: &App| match &app.modal {
+            Some(Modal::Soulseek { selected, .. }) => *selected,
+            _ => usize::MAX,
+        };
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(selected(&app), 1);
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(selected(&app), 0);
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(selected(&app), 0);
+        app.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(selected(&app), 2);
+        app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert_eq!(selected(&app), 2);
+        app.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(selected(&app), 0);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn soulseek_download_ctrl_d_refuses_while_busy() {
+        let (mut app, base) = test_app("soulseek-download-busy");
+        app.show_soulseek_search();
+        if let Some(Modal::Soulseek { response, .. }) = &mut app.modal {
+            *response = Some(Ok(soulseek_hits(1)));
+        } else {
+            panic!("F6 should open Soulseek");
+        }
+        app.soulseek_download_busy = true;
+        app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert!(app.soulseek_download.is_none());
+        assert!(matches!(
+            &app.toast,
+            Some(Toast {
+                kind: ToastKind::Warn,
+                text,
+                ..
+            }) if text == "A Soulseek download is already running"
+        ));
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn soulseek_download_done_toasts_and_rescans_watched_folder() {
+        let base = seeded_session("soulseek-rescan");
+        let (mut app, rx, _state_file) =
+            app_without_cache(&base, &PersistedState::default());
+        deliver_scan_until_finished(&mut app, &rx);
+        // Downloads land inside the watched music folder, so the finished
+        // batch must trigger a rescan.
+        app.config.soulseek_download_dir = Some(base.join("music"));
+        app.show_soulseek_search();
+        app.soulseek_download_busy = true;
+        app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Queued {
+            batch: "batch-1".into(),
+            refused: 0,
+        }));
+        app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Progress {
+            batch: "batch-1".into(),
+            progress: BatchProgress {
+                total: 1,
+                completed: 0,
+                failed: 0,
+                bytes: 512,
+                total_bytes: 1024,
+                speed: 0.0,
+                done: false,
+            },
+        }));
+        assert!(app.soulseek_download_busy);
+        assert!(!app.scan.scanning);
+        app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Progress {
+            batch: "batch-1".into(),
+            progress: BatchProgress {
+                total: 1,
+                completed: 1,
+                failed: 0,
+                bytes: 1024,
+                total_bytes: 1024,
+                speed: 0.0,
+                done: true,
+            },
+        }));
+        assert!(!app.soulseek_download_busy);
+        assert!(app.scan.scanning, "watched folder should trigger a rescan");
+        assert!(matches!(
+            &app.toast,
+            Some(Toast {
+                kind: ToastKind::Success,
+                text,
+                ..
+            }) if text == "Downloaded 1 file from Soulseek"
+        ));
+        deliver_scan_until_finished(&mut app, &rx);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn soulseek_download_outside_library_does_not_rescan() {
+        let base = seeded_session("soulseek-unwatched");
+        let (mut app, rx, _state_file) =
+            app_without_cache(&base, &PersistedState::default());
+        deliver_scan_until_finished(&mut app, &rx);
+        // A download folder outside the music dirs must not trigger a scan.
+        app.config.soulseek_download_dir = Some(base.join("elsewhere"));
+        app.show_soulseek_search();
+        app.soulseek_download_busy = true;
+        app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Queued {
+            batch: "batch-1".into(),
+            refused: 0,
+        }));
+        app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Progress {
+            batch: "batch-1".into(),
+            progress: BatchProgress {
+                total: 1,
+                completed: 1,
+                failed: 0,
+                bytes: 1024,
+                total_bytes: 1024,
+                speed: 0.0,
+                done: true,
+            },
+        }));
+        assert!(!app.scan.scanning);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn soulseek_download_failure_reports_error_and_clears_busy() {
+        let (mut app, base) = test_app("soulseek-download-fail");
+        app.show_soulseek_search();
+        app.soulseek_download_busy = true;
+        app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Failed {
+            batch: Some("batch-1".into()),
+            message: "peer vanished",
+        }));
+        assert!(!app.soulseek_download_busy);
+        let state = app.soulseek_download.as_ref().expect("state recorded");
+        assert!(state.finished);
+        assert_eq!(state.error, Some("peer vanished"));
+        assert!(matches!(
+            &app.toast,
+            Some(Toast {
+                kind: ToastKind::Error,
+                text,
+                ..
+            }) if text == "peer vanished"
+        ));
+        // A failure without a queued batch still surfaces to the user.
+        app.handle_event(AppEvent::SoulseekDownload(DownloadUpdate::Failed {
+            batch: None,
+            message: "slskd is unreachable",
+        }));
+        let state = app.soulseek_download.as_ref().expect("state recorded");
+        assert!(state.finished);
+        assert_eq!(state.error, Some("slskd is unreachable"));
         finish(&mut app, base);
     }
 
@@ -6456,7 +7299,11 @@ mod tests {
             .unwrap();
         std::fs::write(music.join("cover.png"), png.into_inner()).unwrap();
 
-        let paths = Paths::with_base(base.join("config"), base.join("cache"));
+        let paths = Paths::with_base(
+            base.join("config"),
+            base.join("cache"),
+            base.join("data"),
+        );
         let (tx, rx) = channel();
         let config = Config {
             cover_mode: CoverMode::Kitty,

@@ -518,6 +518,11 @@ pub struct Config {
     pub visualizer_fps: u16,
     pub crossfade_seconds: u8,
     pub keys: KeyBindings,
+    /// Where the bundled slskd saves downloads. None keeps the default folder
+    /// under the Volna data directory; external slskd instances decide for
+    /// themselves and ignore this value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soulseek_download_dir: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -545,6 +550,7 @@ impl Default for Config {
             visualizer_fps: 24,
             crossfade_seconds: 0,
             keys: KeyBindings::default(),
+            soulseek_download_dir: None,
         }
     }
 }
@@ -709,6 +715,7 @@ impl PersistedState {
 pub struct Paths {
     pub config_dir: PathBuf,
     pub cache_dir: PathBuf,
+    pub data_dir: PathBuf,
 }
 
 impl Paths {
@@ -722,17 +729,28 @@ impl Paths {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".cache"));
+        let data_base = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local/share"));
         Self {
             config_dir: config_base.join(APP_NAME),
             cache_dir: cache_base.join(APP_NAME),
+            data_dir: data_base.join(APP_NAME),
         }
     }
 
-    pub fn with_base(config_dir: PathBuf, cache_dir: PathBuf) -> Self {
+    pub fn with_base(config_dir: PathBuf, cache_dir: PathBuf, data_dir: PathBuf) -> Self {
         Self {
             config_dir,
             cache_dir,
+            data_dir,
         }
+    }
+
+    /// Default folder for Soulseek downloads when no override is configured.
+    pub fn default_soulseek_downloads(&self) -> PathBuf {
+        self.data_dir.join("downloads")
     }
 
     pub fn config_file(&self) -> PathBuf {
