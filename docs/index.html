@@ -161,54 +161,65 @@
   }
   @keyframes bounce { from { transform: scaleY(.22); } to { transform: scaleY(1); } }
 
-  /* focus window mock */
+  /* real screenshot frame */
+  .shot { max-width: 860px; margin: 26px auto 36px; }
+  .shot img {
+    display: block; width: 100%; border-radius: 12px; border: 1px solid #5c2434;
+    box-shadow: 0 30px 70px rgb(0 0 0 / .5), 0 0 60px rgb(255 107 107 / .13);
+    transition: transform .18s ease-out;
+  }
+  .shot figcaption { margin-top: 10px; font-size: 13px; color: var(--muted); text-align: center; }
+
+  /* focus window mock, palette follows the screenshot above */
   .focuswin {
     max-width: 780px; margin: 0 auto; text-align: left; border-radius: 12px; overflow: hidden;
-    border: 1px solid #3d3568; background: #171233;
-    box-shadow: 0 30px 70px rgb(0 0 0 / .5), 0 0 60px rgb(122 95 208 / .14);
+    border: 1px solid #5c2434; background: #1c0d14;
+    box-shadow: 0 30px 70px rgb(0 0 0 / .5), 0 0 60px rgb(255 107 107 / .14);
     transition: transform .18s ease-out;
     transform-style: preserve-3d;
   }
   .focus-bar { display: flex; align-items: center; gap: 6px; padding: 10px 14px;
-    border-bottom: 1px solid #2c2650; background: #141031; }
-  .focus-title { margin-left: 10px; font-family: var(--mono); font-size: 12.5px; color: #8b84b8; }
+    border-bottom: 1px solid #3d1823; background: #170a10; }
+  .focus-title { margin-left: 10px; font-family: var(--mono); font-size: 12.5px; color: #b88494; }
   .focus-body { display: grid; grid-template-columns: 172px 1fr; gap: 18px; padding: 18px; }
   .focus-left { display: flex; flex-direction: column; gap: 12px; }
   .cover {
     width: 172px; height: 172px; border-radius: 10px; position: relative; overflow: hidden;
-    background: linear-gradient(160deg, #2b2158 0%, #173a52 55%, #0e5c54 100%);
+    background: linear-gradient(160deg, #5a2138 0%, #3a1524 55%, #642430 100%);
     box-shadow: 0 12px 30px rgb(0 0 0 / .45);
   }
   .cover .moon {
     position: absolute; top: 18px; right: 20px; width: 34px; height: 34px; border-radius: 50%;
-    background: radial-gradient(circle at 35% 35%, #d8fff2, #92eacb 60%, transparent 72%);
+    background: radial-gradient(circle at 35% 35%, #ffe8d8, #ff9a7a 60%, transparent 72%);
     opacity: .85; filter: blur(.4px);
   }
   .cover svg { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: auto; }
-  .meta .track { font-size: 16px; font-weight: 700; color: #e8e4ff; }
-  .meta .artist { font-size: 13px; color: #9a92c8; margin-top: 3px; }
-  .meta .album { font-size: 11.5px; color: #6f68a0; margin-top: 3px; font-family: var(--mono); }
+  .meta .track { font-size: 16px; font-weight: 700; color: #ffd9d0; }
+  .meta .artist { font-size: 13px; color: #c89aa8; margin-top: 3px; }
+  .meta .album { font-size: 11.5px; color: #8a5f70; margin-top: 3px; font-family: var(--mono); }
+  .ly-head { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; color: #8a5f70; margin-bottom: 6px; }
   .focus-lyrics {
-    height: 172px; overflow: hidden; position: relative; font-family: var(--mono); font-size: 13px;
+    height: 160px; overflow: hidden; position: relative; font-family: var(--mono); font-size: 13px;
     -webkit-mask-image: linear-gradient(180deg, transparent, #000 14%, #000 86%, transparent);
     mask-image: linear-gradient(180deg, transparent, #000 14%, #000 86%, transparent);
   }
   .focus-lyrics .inner { transition: transform .5s ease; }
-  .ly-line { color: #8b84b8; line-height: 25px; height: 25px; white-space: nowrap; overflow: hidden;
+  .ly-line { color: #b88494; line-height: 25px; height: 25px; white-space: nowrap; overflow: hidden;
     text-overflow: ellipsis; transition: color .3s, text-shadow .3s; }
-  .ly-line .ts { color: #575084; margin-right: 8px; font-size: 11.5px; }
-  .ly-line.active { color: #92eacb; text-shadow: 0 0 14px rgb(146 234 203 / .35); }
+  .ly-line .ts { color: #7a4a5c; margin-right: 8px; font-size: 11.5px; }
+  .ly-line.active { color: #ffb3a0; text-shadow: 0 0 14px rgb(255 122 110 / .35); }
   .focus-viz {
     display: grid; grid-template-columns: repeat(56, 1fr); gap: 2px 0; padding: 10px 18px 2px;
     font-family: var(--mono); font-size: 12px; line-height: 1.3;
   }
   .focus-viz span { text-align: center; }
   .focus-bottom { display: flex; align-items: center; gap: 12px; padding: 8px 18px 14px;
-    font-family: var(--mono); font-size: 12px; color: #9a92c8; }
-  .focus-progress { flex: 1; height: 5px; border-radius: 3px; background: #2c2650; overflow: hidden; }
+    font-family: var(--mono); font-size: 12px; color: #c89aa8; }
+  .focus-trackname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+  .focus-progress { flex: 1; height: 5px; border-radius: 3px; background: #3d1823; overflow: hidden; }
   .focus-progress span { display: block; height: 100%; width: 0%; border-radius: 3px;
-    background: linear-gradient(90deg, #92eacb, #698cfa); }
-  .focus-status { margin-left: auto; color: #6f68a0; }
+    background: linear-gradient(90deg, #ff7a6e, #ffb86b); }
+  .focus-status { margin-left: auto; color: #8a5f70; white-space: nowrap; }
   .focus-hint { max-width: 780px; margin: 10px auto 0; font-size: 13px; color: var(--muted); text-align: center; }
 
   /* sections */
@@ -238,7 +249,7 @@
   }
 
   /* gallery */
-  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; perspective: 900px; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; perspective: 900px; align-items: start; }
   .g-card { margin: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
     transition: transform .3s, box-shadow .3s; transform-style: preserve-3d; }
   .g-card:hover { transform: translateY(-6px) scale(1.012); box-shadow: 0 20px 44px rgb(0 0 0 / .45); }
@@ -365,10 +376,16 @@
     <p class="lede reveal">Экран окрашивается в цвета обложки: крупная обложка, текст с таймкодами
       и живой визуализатор во всю ширину. Включается клавишей <b>f</b>, режим визуализатора
       переключается клавишей <b>v</b>.</p>
+
+    <figure class="shot reveal">
+      <img src="volna-focus.png" alt="Focus в действии: текст из LRCLIB, символьный визуализатор и палитра обложки" loading="lazy">
+      <figcaption>Настоящий кадр: Just The Way You Are — Milky, Mall Grab · текст из LRCLIB · символьный визуализатор</figcaption>
+    </figure>
+
     <div class="focuswin reveal" id="focusWin" aria-hidden="true">
       <div class="focus-bar">
         <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-        <span class="focus-title">volna — Focus</span>
+        <span class="focus-title">volna — Focus · живая демка</span>
       </div>
       <div class="focus-body">
         <div class="focus-left">
@@ -377,10 +394,10 @@
             <svg viewBox="0 0 172 64" preserveAspectRatio="none" aria-hidden="true">
               <defs>
                 <linearGradient id="coverTide" x1="0" x2="1" y1="0" y2="0">
-                  <stop stop-color="#92eacb"/><stop offset="1" stop-color="#698cfa"/>
+                  <stop stop-color="#ff7a6e"/><stop offset="1" stop-color="#ffb86b"/>
                 </linearGradient>
               </defs>
-              <path fill="rgb(105 140 250 / .18)" stroke="none"
+              <path fill="rgb(255 122 110 / .18)" stroke="none"
                 d="M0 44 Q22 20 44 40 T88 40 T132 44 T176 38 L176 64 L0 64 Z"/>
               <path fill="none" stroke="url(#coverTide)" stroke-width="2.5" stroke-linecap="round"
                 d="M0 42 Q22 18 44 38 T88 38 T132 42 T176 36"/>
@@ -392,19 +409,23 @@
             <div class="album">Тихая волна · 2026 · FLAC</div>
           </div>
         </div>
-        <div class="focus-lyrics">
-          <div class="inner" id="lyricsInner"></div>
+        <div class="focus-right">
+          <div class="ly-head">LYRICS · LRCLIB</div>
+          <div class="focus-lyrics">
+            <div class="inner" id="lyricsInner"></div>
+          </div>
         </div>
       </div>
       <div class="focus-viz" id="focusViz"></div>
       <div class="focus-bottom">
+        <span class="focus-trackname">Ночной прибой · Маятник</span>
         <span id="focusNow">0:11</span>
         <div class="focus-progress"><span id="focusFill"></span></div>
         <span>3:52</span>
-        <span class="focus-status">viz: Symbols · v</span>
+        <span class="focus-status">viz: Symbols · f / Esc</span>
       </div>
     </div>
-    <p class="focus-hint reveal">Макет из реальных элементов интерфейса: символы визуализатора —
+    <p class="focus-hint reveal">Живая демка из реальных элементов интерфейса: символы визуализатора —
       тот же набор, что и в плеере.</p>
   </section>
 
@@ -456,11 +477,31 @@
     <div class="gallery">
       <figure class="g-card reveal">
         <img src="volna-library.png" alt="Библиотека Volna: список треков с обложками" loading="lazy">
-        <figcaption>Библиотека: треки, поиск, сортировка</figcaption>
+        <figcaption>Библиотека: 3 847 треков, поиск и панель NOW PLAYING</figcaption>
       </figure>
       <figure class="g-card reveal">
-        <img src="volna-focus.png" alt="Режим Focus: обложка альбома и текст песни" loading="lazy">
-        <figcaption>Focus: обложка, текст с таймкодами, цвета альбома</figcaption>
+        <img src="volna-tracks.png" alt="Список треков с колонками артиста и длительности" loading="lazy">
+        <figcaption>Треки: сортировка по дате, колонки артиста и длительности</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-albums.png" alt="Сетка обложек альбомов" loading="lazy">
+        <figcaption>Альбомы: сетка обложек на 2 909 альбомов</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-artist.png" alt="Вид артиста со списком треков" loading="lazy">
+        <figcaption>Артист: альбомы и треки исполнителя</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-focus-goddess.png" alt="Focus с оранжевой палитрой обложки" loading="lazy">
+        <figcaption>Focus: палитра берётся из обложки трека</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-focus-sunday.png" alt="Focus с бирюзовой палитрой" loading="lazy">
+        <figcaption>Focus: бирюзовая палитра, текст с таймкодами</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-focus-half.png" alt="Focus на половине экрана рядом с другими окнами" loading="lazy">
+        <figcaption>Focus на половине экрана: Volna спокойно живёт в тайле</figcaption>
       </figure>
       <figure class="g-card reveal">
         <img src="volna-crate-mix.png" alt="Crate Mix: случайная подборка из библиотеки" loading="lazy">
@@ -833,14 +874,14 @@ cd Volna-0.2.1-linux-x86_64</pre></div></li>
               el.textContent = GLYPHS[(Math.random() * GLYPHS.length) | 0];
             }
             var tt = c / VIZ_COLS;
-            var cr = Math.round(146 + (105 - 146) * tt);
-            var cg = Math.round(234 + (140 - 234) * tt);
-            var cb = Math.round(203 + (250 - 203) * tt);
+            var cr = Math.round(255 + (255 - 255) * tt);
+            var cg = Math.round(122 + (184 - 122) * tt);
+            var cb = Math.round(110 + (107 - 110) * tt);
             el.style.color = "rgba(" + cr + "," + cg + "," + cb + "," +
               (0.35 + 0.6 * lvl).toFixed(2) + ")";
           } else {
             el.textContent = "·";
-            el.style.color = "rgba(139,132,184,0.10)";
+            el.style.color = "rgba(184,132,148,0.10)";
           }
         }
       }
@@ -866,7 +907,7 @@ cd Volna-0.2.1-linux-x86_64</pre></div></li>
         if (activeLine >= 0) lyLines[activeLine].classList.remove("active");
         activeLine = idx;
         if (idx >= 0) lyLines[idx].classList.add("active");
-        lyInner.style.transform = "translateY(" + (74 - Math.max(0, idx) * 25) + "px)";
+        lyInner.style.transform = "translateY(" + (68 - Math.max(0, idx) * 25) + "px)";
       }
     }
 
@@ -929,6 +970,8 @@ cd Volna-0.2.1-linux-x86_64</pre></div></li>
   if (finePointer && !reduced) {
     var termEl = document.querySelector(".term");
     if (termEl) tilt(termEl, 4);
+    var shotEl = document.querySelector(".shot img");
+    if (shotEl) tilt(shotEl, 3);
     if (focusWin) tilt(focusWin, 3);
     document.querySelectorAll(".g-card").forEach(function (card) { tilt(card, 6); });
   }
