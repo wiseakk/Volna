@@ -113,15 +113,40 @@ def exercise(binary, workspace):
         expect(b"Albums", mark)
         expect(b"1 file", mark)
         expect(b"Track", mark)
-        # Enter on the Albums tab queues the album instead of searching.
+        # Enter on the Albums tab runs the search like the Tracks tab and
+        # must not queue anything. The proof lives at the HTTP level: a
+        # redraw of identical results writes no PTY bytes at all (the diff
+        # renderer only emits changed cells), so the wire cannot show it.
         os.write(master, b"\r")
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            searches = sum(
+                r[0] == "POST" and r[1] == "/api/v0/searches" for r in REQUESTS
+            )
+            if searches >= 2:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("Enter on Albums must run the search")
+        # Give a misbehaving Enter a moment to queue a batch like the old
+        # download-on-Enter behaviour used to; the count must stay zero.
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            if any(
+                r[0] == "POST" and r[1] == "/api/v0/transfers/downloads/batches"
+                for r in REQUESTS
+            ):
+                raise AssertionError("Enter on Albums must not queue a download")
+            time.sleep(0.05)
+        # Now Ctrl+A queues the selected album from the refreshed results.
+        os.write(master, b"\x01")
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             if any(r[0] == "POST" and r[1] == "/api/v0/transfers/downloads/batches" for r in REQUESTS):
                 break
             time.sleep(0.05)
         else:
-            raise AssertionError("Enter on Albums must queue a download batch")
+            raise AssertionError("Ctrl+A on Albums must queue a download batch")
         batch = next(r for r in REQUESTS if r[0] == "POST" and r[1] == "/api/v0/transfers/downloads/batches")
         assert batch[2] == KEY
         assert batch[3]["username"] == "Fake Peer"
@@ -145,4 +170,4 @@ if __name__ == "__main__":
 
     with tempfile.TemporaryDirectory(prefix="volna-soulseek-") as directory:
         exercise(sys.argv[1] if len(sys.argv) > 1 else "target/debug/volna", Path(directory))
-    print("Soulseek PTY: tabs, filters, album batch queued, no real audio")
+    print("Soulseek PTY: tabs, filters, Enter searches, album batch queued, no real audio")

@@ -1237,36 +1237,53 @@ fn draw_toolbar(
             left_limit = rect.x.saturating_sub(3);
         }
     }
-    // Sort (Tracks) and album view (Albums) controls live in the list header
-    // now instead of Settings. The Tracks pill is two adjacent buttons: the
-    // left half cycles the sort key, the right half only flips the direction.
-    // The o/O/V keyboard shortcuts keep working everywhere.
-    let pill = if app.detail.is_none() {
+    // Sort (Tracks/Albums) and album view (Albums) controls live in the list
+    // header now instead of Settings. Each sort pill is two adjacent buttons:
+    // the left half cycles the sort key, the right half only flips the
+    // direction. The o/O/V keyboard shortcuts keep working everywhere.
+    let pills: Vec<(String, String)> = if app.detail.is_none() {
         match app.view {
             View::Tracks => {
                 let label = app.config.sort_key.label();
                 let arrow = if app.config.sort_desc { "↓" } else { "↑" };
-                Some((format!("‹ {label} "), format!("{arrow} ›")))
+                vec![(format!("‹ {label} "), format!("{arrow} ›"))]
             }
             View::Albums => {
-                let text = app.config.album_view.label().to_string();
-                Some((format!("‹ {text} ›"), String::new()))
+                let label = app.config.album_sort_key.label();
+                let arrow = if app.config.album_sort_desc {
+                    "↓"
+                } else {
+                    "↑"
+                };
+                vec![
+                    (format!("‹ {label} "), format!("{arrow} ›")),
+                    (
+                        format!("‹ {} ›", app.config.album_view.label()),
+                        String::new(),
+                    ),
+                ]
             }
-            _ => None,
+            _ => Vec::new(),
         }
     } else {
-        None
+        Vec::new()
     };
-    if let Some((left, right)) = pill {
-        let left_w = display_width(&left) as u16;
-        let right_w = display_width(&right) as u16;
-        let pill_w = left_w + right_w;
+    if !pills.is_empty() {
+        let widths: Vec<(u16, u16)> = pills
+            .iter()
+            .map(|(left, right)| (display_width(left) as u16, display_width(right) as u16))
+            .collect();
+        let total: u16 = widths
+            .iter()
+            .map(|(left, right)| left + right)
+            .sum::<u16>()
+            .saturating_add(pills.len() as u16 - 1);
         let pill_x = if two_row {
-            main.right().saturating_sub(pill_w)
+            main.right().saturating_sub(total)
         } else if let Some(rect) = search_rect {
-            rect.x.saturating_sub(pill_w + 2)
+            rect.x.saturating_sub(total + 2)
         } else {
-            left_limit.saturating_sub(pill_w)
+            left_limit.saturating_sub(total)
         };
         let title_room = display_width(title) as u16 + 4;
         let fits = if two_row {
@@ -1277,17 +1294,25 @@ fn draw_toolbar(
         if fits {
             let pill_style =
                 style(&theme, theme.accent2, theme.surface_hi).add_modifier(Modifier::BOLD);
-            // One visual surface, but the key and direction keep separate hits.
-            fill_rect(buf, Rect::new(pill_x, y, pill_w, 1), pill_style);
-            put(buf, pill_x, y, left_w, &left, pill_style);
-            put(buf, pill_x + left_w, y, right_w, &right, pill_style);
-            match app.view {
-                View::Tracks => {
-                    app.hits.sort_control = Some(Rect::new(pill_x, y, left_w, 1));
-                    app.hits.sort_direction = Some(Rect::new(pill_x + left_w, y, right_w, 1));
+            let mut x = pill_x;
+            for (idx, (left, right)) in pills.iter().enumerate() {
+                let (left_w, right_w) = widths[idx];
+                let pill_w = left_w + right_w;
+                // One visual surface, but the key and direction keep separate hits.
+                fill_rect(buf, Rect::new(x, y, pill_w, 1), pill_style);
+                put(buf, x, y, left_w, left, pill_style);
+                put(buf, x + left_w, y, right_w, right, pill_style);
+                match (app.view, idx) {
+                    (View::Tracks, 0) | (View::Albums, 0) => {
+                        app.hits.sort_control = Some(Rect::new(x, y, left_w, 1));
+                        app.hits.sort_direction = Some(Rect::new(x + left_w, y, right_w, 1));
+                    }
+                    (View::Albums, 1) => {
+                        app.hits.album_view_control = Some(Rect::new(x, y, pill_w, 1))
+                    }
+                    _ => {}
                 }
-                View::Albums => app.hits.album_view_control = Some(Rect::new(pill_x, y, pill_w, 1)),
-                _ => {}
+                x += pill_w + 1;
             }
             left_limit = left_limit.min(pill_x.saturating_sub(2));
         }
@@ -4305,7 +4330,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("/", "Focus search (live filter)"),
             (
                 "F6",
-                "Search Soulseek via local slskd; Ctrl+T album tab, Ctrl+D track or album, Ctrl+F FLAC filter, Ctrl+S sort",
+                "Search Soulseek via local slskd; Enter searches, Ctrl+T album tab, Ctrl+D track/album, Ctrl+A album, Ctrl+F FLAC filter, Ctrl+S sort",
             ),
             ("Esc", "Clear search / close detail / exit Focus Mode"),
             ("Ctrl+U", "Clear search while typing"),
@@ -4319,7 +4344,10 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "R",
                 "Crate Mix: preview local picks for this seed, then queue them next",
             ),
-            ("o / O", "Cycle track sort key / reverse sort direction"),
+            (
+                "o / O",
+                "Cycle sort key / reverse direction (Tracks and Albums)",
+            ),
             ("V", "Cycle Albums layout: auto → grid → list"),
             ("x / Delete", "Remove selected item (queue or folder)"),
             ("J / K", "Move queue item down / up (or Shift+↑/↓)"),
@@ -5306,7 +5334,7 @@ fn draw_soulseek(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> 
             sort.label()
         ),
         soulseek::SearchTab::Albums => format!(
-            "Ctrl+T Tracks · Ctrl+D album · Ctrl+F {} · Ctrl+S {} · Esc",
+            "Ctrl+T Tracks · Ctrl+D/Ctrl+A album · Ctrl+F {} · Ctrl+S {} · Esc",
             if *flac_only { "FLAC-only" } else { "all audio" },
             sort.label()
         ),
@@ -6600,6 +6628,7 @@ mod tests {
             title: title.into(),
             artist: artist.into(),
             album: album.into(),
+            genre: None,
             album_artist: Some("Album Artist".into()),
             track_no: no,
             disc_no: disc,
@@ -6654,6 +6683,33 @@ mod tests {
         click(&mut app, key.x, key.y);
         assert_ne!(app.config.sort_key, original_key);
         assert_eq!(app.config.sort_desc, direction_after_toggle);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn albums_view_sort_pill_cycles_album_sort() {
+        let (mut app, base) = test_app("albums-sort-pill");
+        app.view = View::Albums;
+        render_buffer(&mut app, 120, 32);
+        let key = app.hits.sort_control.expect("album sort pill");
+        let direction = app.hits.sort_direction.expect("album direction pill");
+        let mode = app.hits.album_view_control.expect("album view pill");
+        assert!(key.right() <= direction.x, "sort halves stay adjacent");
+        assert!(
+            direction.right() < mode.x,
+            "view pill follows the sort pill"
+        );
+        let original_key = app.config.album_sort_key;
+        let track_desc = app.config.sort_desc;
+        click(&mut app, direction.x, direction.y);
+        assert_eq!(app.config.album_sort_key, original_key);
+        assert!(app.config.album_sort_desc);
+        assert_eq!(app.config.sort_desc, track_desc, "track sort untouched");
+        render_buffer(&mut app, 120, 32);
+        let key = app.hits.sort_control.unwrap();
+        click(&mut app, key.x, key.y);
+        assert_ne!(app.config.album_sort_key, original_key);
+        assert!(app.config.album_sort_desc);
         finish(&mut app, base);
     }
 

@@ -34,6 +34,9 @@ pub struct Track {
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// Genre tag from the file, when present; feeds the live search filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album_artist: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,6 +200,7 @@ mod tests {
             title: "t".into(),
             artist: "a".into(),
             album: "b".into(),
+            genre: None,
             album_artist: None,
             track_no: Some(1),
             disc_no: None,
