@@ -93,17 +93,21 @@
   .btn.ghost { border: 1px solid var(--border); color: var(--text); }
   .btn.ghost:hover { border-color: var(--mint); color: var(--mint); }
 
-  /* animated tide wave */
-  .tide { display: block; width: 100%; height: 96px; margin-top: 34px; }
-  .tide g { animation: tide-slide 16s linear infinite; }
-  .tide g.slow { animation-duration: 27s; }
-  @keyframes tide-slide { to { transform: translateX(-1440px); } }
+  /* 3d tide canvas */
+  .tide3d {
+    position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 280px;
+    z-index: -2; pointer-events: none;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 34%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 34%);
+  }
 
   /* terminal mockup */
   .term {
     max-width: 730px; margin: 30px auto 0; text-align: left;
     background: #0d1220; border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 30px 70px rgb(0 0 0 / .5), 0 0 46px rgb(105 140 250 / .09);
+    transition: transform .18s ease-out;
+    transform-style: preserve-3d;
   }
   .term-bar { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
   .dot { width: 11px; height: 11px; border-radius: 50%; }
@@ -165,8 +169,9 @@
   }
 
   /* gallery */
-  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
-  .g-card { margin: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; transition: transform .3s, box-shadow .3s; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; perspective: 900px; }
+  .g-card { margin: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    transition: transform .3s, box-shadow .3s; transform-style: preserve-3d; }
   .g-card:hover { transform: translateY(-6px) scale(1.012); box-shadow: 0 20px 44px rgb(0 0 0 / .45); }
   .g-card img { display: block; width: 100%; }
   .g-card figcaption { padding: 10px 14px; font-size: 13.5px; color: var(--muted); }
@@ -207,6 +212,7 @@
     .hero .tagline { font-size: 18px; }
     .nav nav { display: none; }
     .term-body { font-size: 12px; }
+    .tide3d { height: 200px; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -243,6 +249,7 @@
       <div class="blob b2"></div>
       <div class="blob b3"></div>
     </div>
+    <canvas class="tide3d" id="tide3d" aria-hidden="true"></canvas>
     <h1>Volna</h1>
     <p class="tagline">Музыкальный плеер, который живёт в терминале</p>
     <p class="sub">Дай ему папку с музыкой: Volna соберёт библиотеку, разложит её по альбомам и
@@ -269,22 +276,6 @@
         <div class="eq small"></div>
       </div>
     </div>
-
-    <svg class="tide" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="tideStroke" x1="0" x2="1" y1="0" y2="0">
-          <stop stop-color="#92eacb"/><stop offset="1" stop-color="#698cfa"/>
-        </linearGradient>
-      </defs>
-      <g class="slow">
-        <path fill="rgb(105 140 250 / .10)" stroke="none"
-          d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60 L2880 120 L0 120 Z"/>
-      </g>
-      <g>
-        <path fill="none" stroke="url(#tideStroke)" stroke-width="3" stroke-linecap="round"
-          d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60"/>
-      </g>
-    </svg>
   </div>
 
   <div class="eq strip" aria-hidden="true"></div>
@@ -370,11 +361,14 @@ cd Volna-0.2.1-linux-x86_64</pre></div></li>
   </section>
 
   <footer>
-    <svg class="tide" viewBox="0 0 1440 120" preserveAspectRatio="none" style="height:44px; margin:0" aria-hidden="true">
-      <g>
-        <path fill="none" stroke="url(#tideStroke)" stroke-width="3" stroke-linecap="round" opacity=".55"
-          d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60"/>
-      </g>
+    <svg viewBox="0 0 1440 120" preserveAspectRatio="none" style="display:block; height:44px; width:100%" aria-hidden="true">
+      <defs>
+        <linearGradient id="tideStrokeFoot" x1="0" x2="1" y1="0" y2="0">
+          <stop stop-color="#92eacb"/><stop offset="1" stop-color="#698cfa"/>
+        </linearGradient>
+      </defs>
+      <path fill="none" stroke="url(#tideStrokeFoot)" stroke-width="3" stroke-linecap="round" opacity=".55"
+        d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60"/>
     </svg>
     <div class="wrap foot-inner">
       <span>Volna 0.2.1</span>
@@ -449,6 +443,146 @@ cd Volna-0.2.1-linux-x86_64</pre></div></li>
         setTimeout(tick, delay);
       })();
     }
+  }
+
+  /* 3d tide: a heightfield grid rendered with a hand-rolled perspective
+     projection on a plain 2d canvas. No libraries, no WebGL required. */
+  var canvas = document.getElementById("tide3d");
+  if (canvas && canvas.getContext) {
+    var ctx = canvas.getContext("2d");
+    var ROWS = 24, COLS = 64;
+    var X_MIN = -3.1, X_MAX = 3.1, Y_NEAR = 0.45, Y_FAR = 7.5;
+    var CAM_H = 1.25, CAM_D = 0.9;
+    var MINT = [146, 234, 203], BLUE = [105, 140, 250];
+    var W = 0, H = 0;
+
+    function resize() {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var rect = canvas.getBoundingClientRect();
+      W = Math.max(1, Math.round(rect.width));
+      H = Math.max(1, Math.round(rect.height));
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function wave(x, y, t) {
+      return 0.30 * Math.sin(2.4 * x + t * 1.05) * Math.cos(0.85 * y + t * 0.65)
+           + 0.16 * Math.sin(4.6 * x - t * 1.5 + 0.9 * y)
+           + 0.10 * Math.cos(1.7 * y - t * 0.85 + 1.4 * x);
+    }
+
+    function project(x, y, z, yaw, cx, horizon, focal) {
+      var c = Math.cos(yaw), s = Math.sin(yaw);
+      var x1 = x * c - y * s;
+      var y1 = x * s + y * c;
+      var depth = CAM_D + y1;
+      if (depth < 0.2) return null;
+      var k = focal / depth;
+      return [cx + x1 * k, horizon + (CAM_H - z) * k];
+    }
+
+    function mix(a, b, t) {
+      return [
+        Math.round(a[0] + (b[0] - a[0]) * t),
+        Math.round(a[1] + (b[1] - a[1]) * t),
+        Math.round(a[2] + (b[2] - a[2]) * t)
+      ];
+    }
+
+    function draw(t) {
+      ctx.clearRect(0, 0, W, H);
+      var cx = W / 2;
+      var horizon = H * 0.30;
+      var focal = H * 0.95;
+      var yaw = 0.10 * Math.sin(t * 0.18);
+      var bob = 0.04 * Math.sin(t * 0.4);
+      var i, j, p;
+
+      /* sparse longitudinal lines, drawn first so rows paint over them */
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(105,140,250,0.10)";
+      for (i = 0; i <= COLS; i += 8) {
+        ctx.beginPath();
+        var open = false;
+        for (j = 0; j < ROWS; j++) {
+          var yy = Y_NEAR + (Y_FAR - Y_NEAR) * (j / (ROWS - 1));
+          var xx = X_MIN + (X_MAX - X_MIN) * (i / COLS);
+          p = project(xx, yy, wave(xx, yy, t) + bob, yaw, cx, horizon, focal);
+          if (!p) { open = false; continue; }
+          if (open) ctx.lineTo(p[0], p[1]); else { ctx.moveTo(p[0], p[1]); open = true; }
+        }
+        ctx.stroke();
+      }
+
+      /* rows, far to near, mint near the viewer fading to blue at the horizon */
+      for (j = ROWS - 1; j >= 0; j--) {
+        var frac = j / (ROWS - 1);
+        var yy2 = Y_NEAR + (Y_FAR - Y_NEAR) * frac;
+        var col = mix(MINT, BLUE, frac);
+        var fade = 1 - frac;
+        ctx.strokeStyle = "rgba(" + col[0] + "," + col[1] + "," + col[2] + "," +
+          (0.10 + 0.72 * fade * fade).toFixed(3) + ")";
+        ctx.lineWidth = 0.8 + 1.7 * fade;
+        ctx.beginPath();
+        var started = false;
+        for (i = 0; i <= COLS; i++) {
+          var xx2 = X_MIN + (X_MAX - X_MIN) * (i / COLS);
+          p = project(xx2, yy2, wave(xx2, yy2, t) + bob, yaw, cx, horizon, focal);
+          if (!p) { started = false; continue; }
+          if (started) ctx.lineTo(p[0], p[1]); else { ctx.moveTo(p[0], p[1]); started = true; }
+        }
+        ctx.stroke();
+      }
+    }
+
+    resize();
+    if (reduced) {
+      draw(2.3);
+    } else {
+      var running = false, rafId = 0;
+      function loop(now) {
+        draw(now / 1000);
+        rafId = requestAnimationFrame(loop);
+      }
+      function start() {
+        if (!running) { running = true; rafId = requestAnimationFrame(loop); }
+      }
+      function stop() {
+        running = false;
+        cancelAnimationFrame(rafId);
+      }
+      if ("IntersectionObserver" in window) {
+        new IntersectionObserver(function (entries) {
+          entries[0].isIntersecting ? start() : stop();
+        }, { threshold: 0 }).observe(canvas);
+      } else {
+        start();
+      }
+      document.addEventListener("visibilitychange", function () {
+        document.hidden ? stop() : start();
+      });
+      addEventListener("resize", function () { resize(); draw(performance.now() / 1000); });
+    }
+  }
+
+  /* 3d tilt on hover for the terminal and gallery cards */
+  var finePointer = window.matchMedia("(pointer: fine)").matches;
+  function tilt(el, max) {
+    el.addEventListener("mousemove", function (e) {
+      if (el.classList.contains("reveal") && !el.classList.contains("visible")) return;
+      var r = el.getBoundingClientRect();
+      var px = (e.clientX - r.left) / r.width - 0.5;
+      var py = (e.clientY - r.top) / r.height - 0.5;
+      el.style.transform = "perspective(700px) rotateX(" + (-py * max).toFixed(2) +
+        "deg) rotateY(" + (px * max).toFixed(2) + "deg)";
+    });
+    el.addEventListener("mouseleave", function () { el.style.transform = ""; });
+  }
+  if (finePointer && !reduced) {
+    var termEl = document.querySelector(".term");
+    if (termEl) tilt(termEl, 4);
+    document.querySelectorAll(".g-card").forEach(function (card) { tilt(card, 6); });
   }
 
   /* copy buttons for code blocks */
