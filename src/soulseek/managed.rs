@@ -176,8 +176,7 @@ pub fn connect(
     // defaults live inside the volatile runtime folder that Drop removes.
     let incomplete = download_dir.join("incomplete");
     fs::create_dir_all(download_dir).map_err(|_| "Could not prepare the download folder")?;
-    fs::create_dir_all(&incomplete)
-        .map_err(|_| "Could not prepare the download folder")?;
+    fs::create_dir_all(&incomplete).map_err(|_| "Could not prepare the download folder")?;
     // The full client runs unchanged, but never sees the user's other slskd
     // config or music paths. Only synthetic startup keys are used for HTTP.
     let mut cmd = Command::new("/usr/bin/setpriv");

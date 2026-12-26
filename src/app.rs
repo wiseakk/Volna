@@ -75,7 +75,10 @@ pub enum AppEvent {
 /// One step of a download worker: queued, moving through slskd, or broken.
 #[derive(Clone, Debug)]
 pub enum DownloadUpdate {
-    Queued { batch: String, refused: usize },
+    Queued {
+        batch: String,
+        refused: usize,
+    },
     Progress {
         batch: String,
         progress: BatchProgress,
@@ -1814,17 +1817,17 @@ impl App {
                         return;
                     }
                 };
-                let (batch, refused) =
-                    match soulseek::enqueue_batch(port, &key, &username, &[file]) {
-                        Ok(value) => value,
-                        Err(message) => {
-                            let _ = tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Failed {
-                                batch: None,
-                                message,
-                            }));
-                            return;
-                        }
-                    };
+                let (batch, refused) = match soulseek::enqueue_batch(port, &key, &username, &[file])
+                {
+                    Ok(value) => value,
+                    Err(message) => {
+                        let _ = tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Failed {
+                            batch: None,
+                            message,
+                        }));
+                        return;
+                    }
+                };
                 let _ = tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Queued {
                     batch: batch.clone(),
                     refused,
@@ -1838,12 +1841,10 @@ impl App {
                         Ok(progress) => {
                             misses = 0;
                             let done = progress.done;
-                            let _ = tx.send(AppEvent::SoulseekDownload(
-                                DownloadUpdate::Progress {
-                                    batch: batch.clone(),
-                                    progress,
-                                },
-                            ));
+                            let _ = tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Progress {
+                                batch: batch.clone(),
+                                progress,
+                            }));
                             if done {
                                 break;
                             }
@@ -1851,12 +1852,11 @@ impl App {
                         Err(_) => {
                             misses += 1;
                             if misses >= 5 {
-                                let _ = tx.send(AppEvent::SoulseekDownload(
-                                    DownloadUpdate::Failed {
+                                let _ =
+                                    tx.send(AppEvent::SoulseekDownload(DownloadUpdate::Failed {
                                         batch: Some(batch.clone()),
                                         message: "Lost contact with slskd while downloading",
-                                    },
-                                ));
+                                    }));
                                 break;
                             }
                         }
@@ -1886,11 +1886,11 @@ impl App {
                 let done = progress.done;
                 let completed = progress.completed;
                 let failed = progress.failed;
-                if let Some(state) = &mut self.soulseek_download {
-                    if state.batch == batch {
-                        state.progress = Some(progress);
-                        state.finished = done;
-                    }
+                if let Some(state) = &mut self.soulseek_download
+                    && state.batch == batch
+                {
+                    state.progress = Some(progress);
+                    state.finished = done;
                 }
                 if done {
                     self.soulseek_download_busy = false;
@@ -1909,13 +1909,15 @@ impl App {
             }
             DownloadUpdate::Failed { batch, message } => {
                 self.soulseek_download_busy = false;
-                let state = self.soulseek_download.get_or_insert_with(|| SoulseekDownload {
-                    batch: batch.clone().unwrap_or_default(),
-                    refused: 0,
-                    progress: None,
-                    finished: false,
-                    error: None,
-                });
+                let state = self
+                    .soulseek_download
+                    .get_or_insert_with(|| SoulseekDownload {
+                        batch: batch.clone().unwrap_or_default(),
+                        refused: 0,
+                        progress: None,
+                        finished: false,
+                        error: None,
+                    });
                 if batch.as_deref().is_none_or(|batch| batch == state.batch) {
                     state.finished = true;
                     state.error = Some(message);
@@ -5263,11 +5265,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let empty_music = base.join("music");
         std::fs::create_dir_all(&empty_music).unwrap();
-        let paths = Paths::with_base(
-            base.join("config"),
-            base.join("cache"),
-            base.join("data"),
-        );
+        let paths = Paths::with_base(base.join("config"), base.join("cache"), base.join("data"));
         let (tx, rx) = channel();
         let app = App::new(paths, Config::default(), Some(vec![empty_music]), false, tx);
         wait_for_scan(&rx);
@@ -5691,11 +5689,7 @@ mod tests {
         base: &std::path::Path,
         state: &PersistedState,
     ) -> (App, Receiver<AppEvent>, PathBuf) {
-        let paths = Paths::with_base(
-            base.join("config"),
-            base.join("cache"),
-            base.join("data"),
-        );
+        let paths = Paths::with_base(base.join("config"), base.join("cache"), base.join("data"));
         let state_file = paths.state_file();
         state.save(&state_file).unwrap();
         let music = base.join("music");
@@ -5888,11 +5882,7 @@ mod tests {
                 });
             }
         }
-        let paths = Paths::with_base(
-            base.join("config"),
-            base.join("cache"),
-            base.join("data"),
-        );
+        let paths = Paths::with_base(base.join("config"), base.join("cache"), base.join("data"));
         save_cache(&paths.cache_file(), &entries).unwrap();
 
         let state = PersistedState {
@@ -6036,11 +6026,7 @@ mod tests {
         // Point the session at an empty folder, e.g. an unavailable mount.
         let empty = base.join("empty");
         std::fs::create_dir_all(&empty).unwrap();
-        let paths = Paths::with_base(
-            base.join("config"),
-            base.join("cache"),
-            base.join("data"),
-        );
+        let paths = Paths::with_base(base.join("config"), base.join("cache"), base.join("data"));
         let state_file = paths.state_file();
         state.save(&state_file).unwrap();
         let (tx, rx) = channel();
@@ -6246,8 +6232,7 @@ mod tests {
     #[test]
     fn soulseek_download_done_toasts_and_rescans_watched_folder() {
         let base = seeded_session("soulseek-rescan");
-        let (mut app, rx, _state_file) =
-            app_without_cache(&base, &PersistedState::default());
+        let (mut app, rx, _state_file) = app_without_cache(&base, &PersistedState::default());
         deliver_scan_until_finished(&mut app, &rx);
         // Downloads land inside the watched music folder, so the finished
         // batch must trigger a rescan.
@@ -6301,8 +6286,7 @@ mod tests {
     #[test]
     fn soulseek_download_outside_library_does_not_rescan() {
         let base = seeded_session("soulseek-unwatched");
-        let (mut app, rx, _state_file) =
-            app_without_cache(&base, &PersistedState::default());
+        let (mut app, rx, _state_file) = app_without_cache(&base, &PersistedState::default());
         deliver_scan_until_finished(&mut app, &rx);
         // A download folder outside the music dirs must not trigger a scan.
         app.config.soulseek_download_dir = Some(base.join("elsewhere"));
@@ -7299,11 +7283,7 @@ mod tests {
             .unwrap();
         std::fs::write(music.join("cover.png"), png.into_inner()).unwrap();
 
-        let paths = Paths::with_base(
-            base.join("config"),
-            base.join("cache"),
-            base.join("data"),
-        );
+        let paths = Paths::with_base(base.join("config"), base.join("cache"), base.join("data"));
         let (tx, rx) = channel();
         let config = Config {
             cover_mode: CoverMode::Kitty,

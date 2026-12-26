@@ -375,13 +375,9 @@ pub fn enqueue_batch(
     )?;
     let response: EnqueueResponse = match status {
         // 201: everything queued. 207: partly queued. 200: nothing queued.
-        200 | 201 | 207 => {
-            serde_json::from_slice(&body).map_err(|_| "Invalid slskd response")?
-        }
+        200 | 201 | 207 => serde_json::from_slice(&body).map_err(|_| "Invalid slskd response")?,
         400 => return Err("slskd rejected that file list"),
-        401 | 403 => {
-            return Err("slskd denied download; check the key and its ReadWrite role")
-        }
+        401 | 403 => return Err("slskd denied download; check the key and its ReadWrite role"),
         404 => return Err("That peer is no longer online"),
         // 409 here means the batch ID already exists; Volna never sends IDs,
         // so this is only a defensive branch.
@@ -526,7 +522,12 @@ mod tests {
         let hits = results(state);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "flac.flac");
-        assert_eq!(hits[0].remote, "Music\u{202e}.gp7/flac.flac".replace('\u{202e}', "").as_str());
+        assert_eq!(
+            hits[0].remote,
+            "Music\u{202e}.gp7/flac.flac"
+                .replace('\u{202e}', "")
+                .as_str()
+        );
         assert_eq!(hits[0].username, "safe");
     }
 
