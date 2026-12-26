@@ -24,8 +24,8 @@ def exercise(binary, root):
         "-metadata", "comment=Luna track ID: 123; source: original",
         "-metadata", "title=Local test", str(audio),
     ], check=True)
-    inbox = root / "Luna"
-    inbox.mkdir()
+    inbox = root / "data/luna-mod/Downloads"
+    inbox.mkdir(parents=True)
     original = inbox / "import.flac"
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=d=2",
@@ -37,12 +37,19 @@ def exercise(binary, root):
         entry, {"id": 456, "track": None}, entry, {"id": 789, "title": "New", "durationMs": 2000},
     ]}}
     curl = root / "curl"
-    curl.write_text("#!/bin/sh\nprintf '%s\\n200' '" + json.dumps(payload) + "'\n")
+    curl.write_text(
+        "#!/bin/sh\n"
+        'if [ ! -e "$HOME/retried" ]; then\n'
+        '  touch "$HOME/retried"\n'
+        "  printf '\\n503'\n  exit 0\nfi\n"
+        "printf '%s\\n200' '" + json.dumps(payload) + "'\n"
+    )
     curl.chmod(0o700)
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / "config"),
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
-               VOLNA_LUNA_DIR=str(inbox), VOLNA_KITTY="0", VOLNA_MPRIS="0", TERM="xterm-256color",
+               VOLNA_KITTY="0", VOLNA_MPRIS="0", TERM="xterm-256color",
                PATH=str(root) + ":" + os.environ["PATH"])
+    env.pop("VOLNA_LUNA_DIR", None)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 96, 960, 480))
     process = subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave,
@@ -64,6 +71,7 @@ def exercise(binary, root):
         wait_for(b"Yandex")
         os.write(master, b"https://music.yandex.ru/users/test/playlists/1\r")
         wait_for(b"Mock")
+        assert (root / "retried").exists()
         wait_for(b"Local ID")
         os.write(master, b"\x05")
         wait_for(b"report.tsv")
@@ -74,7 +82,25 @@ def exercise(binary, root):
         assert len(rows) == 5 and rows[2].startswith("2\t456\t") and rows[2].endswith("Missing")
         os.write(master, b"\x01")
         wait_for(b"Queued")
+        # A conflicting file arriving after the scan must survive a retry.
+        unavailable = root / "unavailable.flac"
+        original.rename(unavailable)
         os.write(master, b"\x1b[B" * 3 + b"\x04")
+        wait_for(b"No FLAC")
+        unavailable.rename(original)
+        conflict = music / "import.flac"
+        conflict.write_bytes(b"existing")
+        os.write(master, b"\x04")
+        wait_for(b"conflict")
+        assert conflict.read_bytes() == b"existing"
+        conflict.rename(root / "preserved")
+        source_bytes = original.read_bytes()
+        original.write_bytes(source_bytes[:-4])
+        os.write(master, b"\x04")
+        wait_for(b"check fail")
+        assert not conflict.exists() and not list(music.glob(".volna-*"))
+        original.write_bytes(source_bytes)
+        os.write(master, b"\x04")
         deadline = time.monotonic() + 6
         imported = music / "import.flac"
         while not imported.exists() and time.monotonic() < deadline:

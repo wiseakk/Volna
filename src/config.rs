@@ -802,6 +802,15 @@ impl Paths {
         self.data_dir.join("downloads")
     }
 
+    /// An explicit archive overrides Luna's default XDG download folder.
+    pub fn luna_downloads(&self) -> Result<PathBuf, &'static str> {
+        match std::env::var_os("VOLNA_LUNA_DIR").map(PathBuf::from) {
+            Some(path) if path.is_absolute() => Ok(path),
+            Some(_) => Err("VOLNA_LUNA_DIR must be an absolute path"),
+            None => Ok(self.data_dir.with_file_name("luna-mod").join("Downloads")),
+        }
+    }
+
     pub fn config_file(&self) -> PathBuf {
         self.config_dir.join("config.toml")
     }
