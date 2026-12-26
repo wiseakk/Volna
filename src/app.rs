@@ -17,6 +17,7 @@ use crate::terminal::CellSize;
 use crate::transfers::{Job, Transfers};
 use crate::util::{compress_home, expand_tilde};
 use crate::visualizer::VisualizerHandle;
+use crate::yandex;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -67,6 +68,9 @@ pub enum AppEvent {
     Lyrics(LyricsEvent),
     Catalog(u64, Result<catalog::Page, &'static str>),
     Imported(Result<&'static str, &'static str>),
+    /// Bytes received so far for the running native Yandex download.
+    YandexProgress(String, u64),
+    YandexDownloaded(Result<String, &'static str>),
     Exported(Result<String, &'static str>),
     Soulseek(SearchResult),
     SoulseekLogin(managed::LoginResult),
@@ -1191,6 +1195,30 @@ impl App {
                 }
                 self.advance_transfers();
             }
+            AppEvent::YandexProgress(track, bytes) => {
+                self.transfers.yandex_progress = Some((track, bytes));
+            }
+            AppEvent::YandexDownloaded(result) => {
+                self.transfers.yandex_progress = None;
+                let (status, failed) = match result {
+                    Ok(status) => {
+                        if !self.start_scan(false) {
+                            self.pending_scan_force = Some(false);
+                        }
+                        (status, false)
+                    }
+                    Err(message) => (message.to_owned(), true),
+                };
+                self.transfers.finish(&status);
+                if let Some(Modal::Catalog(browser)) = &mut self.modal {
+                    browser.message = status.clone();
+                } else if failed {
+                    self.toast_error(&status);
+                } else {
+                    self.toast_success(&status);
+                }
+                self.advance_transfers();
+            }
             AppEvent::Exported(result) => {
                 self.catalog_exporting = false;
                 let message = result.unwrap_or_else(String::from);
@@ -1632,6 +1660,7 @@ impl App {
 
     fn handle_catalog_key(&mut self, key: KeyEvent, ctrl: bool, alt: bool) {
         let destination = self.effective_music_dirs().into_iter().next();
+        let yandex_destination = self.yandex_download_dir();
         let Some(Modal::Catalog(browser)) = &mut self.modal else {
             return;
         };
@@ -1708,6 +1737,38 @@ impl App {
                     return;
                 }
                 browser.message = "Queued local Luna import · F8".into();
+                self.advance_transfers();
+            }
+            KeyCode::Char('w') if ctrl && press && count > 0 => {
+                let row = browser.page.as_ref().unwrap().rows[browser.selected].clone();
+                if self.scan.scanning {
+                    browser.message = "Library scan in progress. Try again when it finishes".into();
+                    return;
+                }
+                match row.local {
+                    catalog::Match::Original(_) => {
+                        browser.message =
+                            "Already local · Ctrl+A adds this track to playback".into();
+                        return;
+                    }
+                    catalog::Match::Ambiguous => {
+                        browser.message = "Review possible local matches before downloading".into();
+                        return;
+                    }
+                    _ => {}
+                }
+                let Some(folder) = yandex_destination else {
+                    browser.message = "Add a music folder first".into();
+                    return;
+                };
+                if !self.transfers.add(Job::Yandex {
+                    row,
+                    destination: folder,
+                }) {
+                    browser.message = "Already queued".into();
+                    return;
+                }
+                browser.message = "Queued Yandex download · F8".into();
                 self.advance_transfers();
             }
             KeyCode::Char('e') if ctrl && press && count > 0 => {
@@ -2253,8 +2314,69 @@ impl App {
                         self.toast_error("Cannot start import");
                     }
                 }
+                Job::Yandex { row, destination } => {
+                    if self
+                        .library
+                        .tracks
+                        .iter()
+                        .any(|t| t.format == "FLAC" && t.luna_id.as_ref() == Some(&row.id))
+                    {
+                        self.transfers.finish("Already local");
+                        continue;
+                    }
+                    let tx = self.tx.clone();
+                    let config_dir = self.paths.config_dir.clone();
+                    if std::thread::Builder::new()
+                        .name("volna-yandex".into())
+                        .spawn(move || {
+                            // Progress rides its own channel; the forwarder
+                            // thread drains it before the result is sent, so
+                            // no stale progress can trail a finished download.
+                            let (progress_tx, progress_rx) =
+                                std::sync::mpsc::channel::<yandex::YandexUpdate>();
+                            let forward = tx.clone();
+                            let drain = std::thread::Builder::new()
+                                .name("volna-yandex-progress".into())
+                                .spawn(move || {
+                                    for update in progress_rx {
+                                        let _ = forward.send(AppEvent::YandexProgress(
+                                            update.track,
+                                            update.bytes,
+                                        ));
+                                    }
+                                });
+                            let result =
+                                yandex::download(&row, &destination, &config_dir, progress_tx);
+                            if let Ok(drain) = drain {
+                                let _ = drain.join();
+                            }
+                            let _ = tx.send(AppEvent::YandexDownloaded(result));
+                        })
+                        .is_err()
+                    {
+                        self.transfers.finish("Worker failed");
+                        self.toast_error("Cannot start Yandex download");
+                    }
+                }
             }
         }
+    }
+
+    /// Folder for native Yandex downloads: the configured Soulseek folder
+    /// when it lives inside the library, otherwise the first music folder.
+    /// Either way the rescan after the download picks the file up.
+    fn yandex_download_dir(&self) -> Option<PathBuf> {
+        if let Some(dir) = &self.config.soulseek_download_dir {
+            let dir = expand_tilde(&dir.to_string_lossy());
+            if self
+                .effective_music_dirs()
+                .iter()
+                .any(|root| dir.starts_with(root))
+            {
+                return Some(dir);
+            }
+        }
+        self.effective_music_dirs().into_iter().next()
     }
 
     /// Spawns the shared download worker: one batch from one peer, polled

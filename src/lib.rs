@@ -22,3 +22,4 @@ pub mod transfers;
 pub mod ui;
 pub mod util;
 pub mod visualizer;
+pub mod yandex;

@@ -31,6 +31,11 @@ pub struct Row {
     pub album: String,
     pub duration_ms: u64,
     pub local: Match,
+    /// Album metadata for download tags; absent when the source has none.
+    pub genre: Option<String>,
+    pub year: Option<u32>,
+    pub track: Option<u32>,
+    pub release_date: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,8 +69,12 @@ pub fn luna_id(comment: &str) -> Option<String> {
     (source == "original" && numeric(id)).then(|| id.to_owned())
 }
 
-fn numeric(id: &str) -> bool {
+pub(crate) fn numeric(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit())
+}
+
+fn nonempty(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
 }
 
 fn route(query: &str) -> Result<String, &'static str> {
@@ -248,6 +257,8 @@ fn parse(body: &[u8]) -> Result<Page, &'static str> {
             if title.is_empty() {
                 title = format!("Unavailable · {id}");
             }
+            let meta = &t["albums"][0];
+            let track_position = &meta["trackPosition"];
             Row {
                 id,
                 artist,
@@ -255,6 +266,12 @@ fn parse(body: &[u8]) -> Result<Page, &'static str> {
                 album,
                 duration_ms: t["durationMs"].as_u64().unwrap_or(0),
                 local: Match::Missing,
+                genre: nonempty(clean(&meta["genre"])),
+                year: meta["year"].as_u64().and_then(|y| u32::try_from(y).ok()),
+                track: track_position["index"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok()),
+                release_date: nonempty(clean(&meta["releaseDate"])),
             }
         })
         .collect();
@@ -382,7 +399,7 @@ impl Page {
 }
 
 // Verify the actual stream and the original source tag on the bytes to be used.
-fn verify_flac(path: &Path, id: &str, duration_ms: u64) -> Result<(), &'static str> {
+pub(crate) fn verify_flac(path: &Path, id: &str, duration_ms: u64) -> Result<(), &'static str> {
     let track = crate::library::read_track_from_path(path).ok_or("Unreadable local audio")?;
     if track.format != "FLAC"
         || track.luna_id.as_deref() != Some(id)
