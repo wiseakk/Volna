@@ -33,6 +33,25 @@
   a:hover { text-decoration: underline; }
   .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
 
+  /* ambient background: drifting glows + dust particles + grain */
+  .bg-glow { position: fixed; inset: 0; z-index: -4; pointer-events: none; overflow: hidden; }
+  .bg-glow .glow {
+    position: absolute; border-radius: 50%; filter: blur(110px); opacity: .14;
+    animation: glow-drift 38s ease-in-out infinite alternate;
+  }
+  .glow.g1 { width: 720px; height: 720px; background: #698cfa; top: -14%; left: -12%; }
+  .glow.g2 { width: 640px; height: 640px; background: #92eacb; bottom: -20%; right: -10%; animation-delay: -13s; }
+  .glow.g3 { width: 540px; height: 540px; background: #7a5fd0; top: 36%; left: 52%; animation-delay: -26s; }
+  @keyframes glow-drift {
+    from { transform: translate(0, 0) scale(1); }
+    to { transform: translate(70px, -50px) scale(1.18); }
+  }
+  #dust { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -3; pointer-events: none; }
+  body::after {
+    content: ""; position: fixed; inset: 0; z-index: 60; pointer-events: none; opacity: .05;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  }
+
   /* scroll progress */
   #progress {
     position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 30;
@@ -142,6 +161,56 @@
   }
   @keyframes bounce { from { transform: scaleY(.22); } to { transform: scaleY(1); } }
 
+  /* focus window mock */
+  .focuswin {
+    max-width: 780px; margin: 0 auto; text-align: left; border-radius: 12px; overflow: hidden;
+    border: 1px solid #3d3568; background: #171233;
+    box-shadow: 0 30px 70px rgb(0 0 0 / .5), 0 0 60px rgb(122 95 208 / .14);
+    transition: transform .18s ease-out;
+    transform-style: preserve-3d;
+  }
+  .focus-bar { display: flex; align-items: center; gap: 6px; padding: 10px 14px;
+    border-bottom: 1px solid #2c2650; background: #141031; }
+  .focus-title { margin-left: 10px; font-family: var(--mono); font-size: 12.5px; color: #8b84b8; }
+  .focus-body { display: grid; grid-template-columns: 172px 1fr; gap: 18px; padding: 18px; }
+  .focus-left { display: flex; flex-direction: column; gap: 12px; }
+  .cover {
+    width: 172px; height: 172px; border-radius: 10px; position: relative; overflow: hidden;
+    background: linear-gradient(160deg, #2b2158 0%, #173a52 55%, #0e5c54 100%);
+    box-shadow: 0 12px 30px rgb(0 0 0 / .45);
+  }
+  .cover .moon {
+    position: absolute; top: 18px; right: 20px; width: 34px; height: 34px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #d8fff2, #92eacb 60%, transparent 72%);
+    opacity: .85; filter: blur(.4px);
+  }
+  .cover svg { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: auto; }
+  .meta .track { font-size: 16px; font-weight: 700; color: #e8e4ff; }
+  .meta .artist { font-size: 13px; color: #9a92c8; margin-top: 3px; }
+  .meta .album { font-size: 11.5px; color: #6f68a0; margin-top: 3px; font-family: var(--mono); }
+  .focus-lyrics {
+    height: 172px; overflow: hidden; position: relative; font-family: var(--mono); font-size: 13px;
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 14%, #000 86%, transparent);
+    mask-image: linear-gradient(180deg, transparent, #000 14%, #000 86%, transparent);
+  }
+  .focus-lyrics .inner { transition: transform .5s ease; }
+  .ly-line { color: #8b84b8; line-height: 25px; height: 25px; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; transition: color .3s, text-shadow .3s; }
+  .ly-line .ts { color: #575084; margin-right: 8px; font-size: 11.5px; }
+  .ly-line.active { color: #92eacb; text-shadow: 0 0 14px rgb(146 234 203 / .35); }
+  .focus-viz {
+    display: grid; grid-template-columns: repeat(56, 1fr); gap: 2px 0; padding: 10px 18px 2px;
+    font-family: var(--mono); font-size: 12px; line-height: 1.3;
+  }
+  .focus-viz span { text-align: center; }
+  .focus-bottom { display: flex; align-items: center; gap: 12px; padding: 8px 18px 14px;
+    font-family: var(--mono); font-size: 12px; color: #9a92c8; }
+  .focus-progress { flex: 1; height: 5px; border-radius: 3px; background: #2c2650; overflow: hidden; }
+  .focus-progress span { display: block; height: 100%; width: 0%; border-radius: 3px;
+    background: linear-gradient(90deg, #92eacb, #698cfa); }
+  .focus-status { margin-left: auto; color: #6f68a0; }
+  .focus-hint { max-width: 780px; margin: 10px auto 0; font-size: 13px; color: var(--muted); text-align: center; }
+
   /* sections */
   section { padding: 40px 0 8px; }
   h2 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.5px; }
@@ -213,6 +282,9 @@
     .nav nav { display: none; }
     .term-body { font-size: 12px; }
     .tide3d { height: 200px; }
+    .focus-body { grid-template-columns: 1fr; }
+    .cover { margin: 0 auto; }
+    .focus-viz { grid-template-columns: repeat(28, 1fr); }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -221,11 +293,18 @@
     .reveal { opacity: 1; transform: none; }
     .eq span { height: 55%; }
     .term-progress span { width: 60%; }
+    .focus-progress span { width: 30%; }
   }
 </style>
 </head>
 <body>
 
+<div class="bg-glow" aria-hidden="true">
+  <div class="glow g1"></div>
+  <div class="glow g2"></div>
+  <div class="glow g3"></div>
+</div>
+<canvas id="dust" aria-hidden="true"></canvas>
 <div id="progress" aria-hidden="true"></div>
 
 <header>
@@ -233,6 +312,7 @@
     <a class="brand" href="#"><img src="volna-mark.svg" alt="">Volna</a>
     <nav>
       <a href="#features">Возможности</a>
+      <a href="#focus">Focus</a>
       <a href="#gallery">Скриншоты</a>
       <a href="#start">Запуск</a>
       <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
@@ -279,6 +359,54 @@
   </div>
 
   <div class="eq strip" aria-hidden="true"></div>
+
+  <section id="focus">
+    <h2 class="reveal">Focus</h2>
+    <p class="lede reveal">Экран окрашивается в цвета обложки: крупная обложка, текст с таймкодами
+      и живой визуализатор во всю ширину. Включается клавишей <b>f</b>, режим визуализатора
+      переключается клавишей <b>v</b>.</p>
+    <div class="focuswin reveal" id="focusWin" aria-hidden="true">
+      <div class="focus-bar">
+        <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+        <span class="focus-title">volna — Focus</span>
+      </div>
+      <div class="focus-body">
+        <div class="focus-left">
+          <div class="cover">
+            <span class="moon"></span>
+            <svg viewBox="0 0 172 64" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="coverTide" x1="0" x2="1" y1="0" y2="0">
+                  <stop stop-color="#92eacb"/><stop offset="1" stop-color="#698cfa"/>
+                </linearGradient>
+              </defs>
+              <path fill="rgb(105 140 250 / .18)" stroke="none"
+                d="M0 44 Q22 20 44 40 T88 40 T132 44 T176 38 L176 64 L0 64 Z"/>
+              <path fill="none" stroke="url(#coverTide)" stroke-width="2.5" stroke-linecap="round"
+                d="M0 42 Q22 18 44 38 T88 38 T132 42 T176 36"/>
+            </svg>
+          </div>
+          <div class="meta">
+            <div class="track">Ночной прибой</div>
+            <div class="artist">Маятник</div>
+            <div class="album">Тихая волна · 2026 · FLAC</div>
+          </div>
+        </div>
+        <div class="focus-lyrics">
+          <div class="inner" id="lyricsInner"></div>
+        </div>
+      </div>
+      <div class="focus-viz" id="focusViz"></div>
+      <div class="focus-bottom">
+        <span id="focusNow">0:11</span>
+        <div class="focus-progress"><span id="focusFill"></span></div>
+        <span>3:52</span>
+        <span class="focus-status">viz: Symbols · v</span>
+      </div>
+    </div>
+    <p class="focus-hint reveal">Макет из реальных элементов интерфейса: символы визуализатора —
+      тот же набор, что и в плеере.</p>
+  </section>
 
   <section id="features">
     <h2 class="reveal">Что внутри</h2>
@@ -445,6 +573,79 @@ cd Volna-0.2.1-linux-x86_64</pre></div></li>
     }
   }
 
+  /* dust particles drifting across the whole page */
+  var dustCanvas = document.getElementById("dust");
+  if (dustCanvas && dustCanvas.getContext) {
+    var dctx = dustCanvas.getContext("2d");
+    var parts = [];
+    var dW = 0, dH = 0;
+    var DUST_COLORS = [
+      [146, 234, 203], [146, 234, 203],
+      [105, 140, 250], [105, 140, 250],
+      [230, 237, 243]
+    ];
+    function dustResize() {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dW = window.innerWidth;
+      dH = window.innerHeight;
+      dustCanvas.width = Math.max(1, Math.round(dW * dpr));
+      dustCanvas.height = Math.max(1, Math.round(dH * dpr));
+      dctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      var count = Math.max(30, Math.min(90, Math.round(dW * dH / 16000)));
+      parts = [];
+      for (var i = 0; i < count; i++) {
+        parts.push({
+          x: Math.random() * dW,
+          y: Math.random() * dH,
+          r: 0.6 + Math.random() * 1.5,
+          v: 5 + Math.random() * 12,
+          phase: Math.random() * Math.PI * 2,
+          sway: 8 + Math.random() * 18,
+          alpha: 0.10 + Math.random() * 0.30,
+          tw: 0.5 + Math.random() * 1.5,
+          color: DUST_COLORS[(Math.random() * DUST_COLORS.length) | 0]
+        });
+      }
+    }
+    function dustDraw(t) {
+      dctx.clearRect(0, 0, dW, dH);
+      var span = dH + 40;
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i];
+        var y = (((p.y - t * p.v) % span) + span) % span - 20;
+        var x = p.x + Math.sin(t * 0.25 + p.phase) * p.sway;
+        var a = p.alpha * (0.55 + 0.45 * Math.sin(t * p.tw + p.phase * 3));
+        dctx.fillStyle = "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + "," +
+          Math.max(0, a).toFixed(3) + ")";
+        dctx.beginPath();
+        dctx.arc(x, y, p.r, 0, 6.2832);
+        dctx.fill();
+      }
+    }
+    dustResize();
+    if (reduced) {
+      dustDraw(3.7);
+    } else {
+      var dustRunning = false, dustRaf = 0;
+      function dustLoop(nowMs) {
+        dustDraw(nowMs / 1000);
+        dustRaf = requestAnimationFrame(dustLoop);
+      }
+      function dustStart() {
+        if (!dustRunning) { dustRunning = true; dustRaf = requestAnimationFrame(dustLoop); }
+      }
+      function dustStop() {
+        dustRunning = false;
+        cancelAnimationFrame(dustRaf);
+      }
+      document.addEventListener("visibilitychange", function () {
+        document.hidden ? dustStop() : dustStart();
+      });
+      addEventListener("resize", dustResize);
+      dustStart();
+    }
+  }
+
   /* 3d tide: a heightfield grid rendered with a hand-rolled perspective
      projection on a plain 2d canvas. No libraries, no WebGL required. */
   var canvas = document.getElementById("tide3d");
@@ -566,7 +767,153 @@ cd Volna-0.2.1-linux-x86_64</pre></div></li>
     }
   }
 
-  /* 3d tilt on hover for the terminal and gallery cards */
+  /* focus window mock: fake playback clock, scrolling lyrics and a symbol
+     visualiser built from the same glyph set the player uses */
+  var focusWin = document.getElementById("focusWin");
+  if (focusWin) {
+    var LYRICS = [
+      [4, "Тихий шум города уже далеко"],
+      [9, "Ночь укрывает крыши домов"],
+      [14, "Я не спешу, я плыву на воле"],
+      [19, "И волна уносит меня в никуда"],
+      [26, "Ночной прибой, ночной прибой"],
+      [31, "Неси меня, не отпускай"],
+      [37, "Фонари тают в воде, как звёзды"],
+      [43, "Я слышу, как дышит волна"],
+      [50, "(проигрыш)"],
+      [58, "Неси меня, не отпускай"]
+    ];
+    var TOTAL = 232; /* 3:52 */
+    var lyInner = document.getElementById("lyricsInner");
+    var lyLines = [];
+    LYRICS.forEach(function (row) {
+      var div = document.createElement("div");
+      div.className = "ly-line";
+      var ts = document.createElement("span");
+      ts.className = "ts";
+      var m = Math.floor(row[0] / 60), s = row[0] % 60;
+      ts.textContent = m + ":" + (s < 10 ? "0" + s : s);
+      div.appendChild(ts);
+      div.appendChild(document.createTextNode(row[1]));
+      lyInner.appendChild(div);
+      lyLines.push(div);
+    });
+
+    var VIZ_COLS = window.innerWidth <= 640 ? 28 : 56;
+    var VIZ_ROWS = 5;
+    var GLYPHS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz@#%*+=:/";
+    var vizBox = document.getElementById("focusViz");
+    var cells = [];
+    for (var ci = 0; ci < VIZ_COLS * VIZ_ROWS; ci++) {
+      var cell = document.createElement("span");
+      cell.textContent = "·";
+      vizBox.appendChild(cell);
+      cells.push(cell);
+    }
+    var levels = [];
+    for (var li = 0; li < VIZ_COLS; li++) levels.push(0);
+
+    function vizTick(t) {
+      var beat = Math.pow(Math.max(0, Math.sin(t * 2.4)), 4);
+      var c, r;
+      for (c = 0; c < VIZ_COLS; c++) {
+        var x = c / VIZ_COLS;
+        var bass = Math.exp(-x * 3.2);
+        var mid = 0.55 * Math.abs(Math.sin(x * 9 + t * 1.7));
+        var target = Math.min(1, bass * (0.55 + 0.45 * beat) + mid * 0.35 + 0.06);
+        levels[c] += (target - levels[c]) * 0.3;
+      }
+      for (r = 0; r < VIZ_ROWS; r++) {
+        for (c = 0; c < VIZ_COLS; c++) {
+          var el = cells[r * VIZ_COLS + c];
+          var lvl = levels[c];
+          var fromBottom = VIZ_ROWS - 1 - r;
+          if (fromBottom < lvl * VIZ_ROWS) {
+            if (el.textContent === "·" || Math.random() < 0.3) {
+              el.textContent = GLYPHS[(Math.random() * GLYPHS.length) | 0];
+            }
+            var tt = c / VIZ_COLS;
+            var cr = Math.round(146 + (105 - 146) * tt);
+            var cg = Math.round(234 + (140 - 234) * tt);
+            var cb = Math.round(203 + (250 - 203) * tt);
+            el.style.color = "rgba(" + cr + "," + cg + "," + cb + "," +
+              (0.35 + 0.6 * lvl).toFixed(2) + ")";
+          } else {
+            el.textContent = "·";
+            el.style.color = "rgba(139,132,184,0.10)";
+          }
+        }
+      }
+    }
+
+    var nowEl = document.getElementById("focusNow");
+    var fillEl = document.getElementById("focusFill");
+    var activeLine = -1;
+
+    function fmtTime(total) {
+      var m = Math.floor(total / 60), s = Math.floor(total % 60);
+      return m + ":" + (s < 10 ? "0" + s : s);
+    }
+
+    function renderClock(now) {
+      nowEl.textContent = fmtTime(now);
+      fillEl.style.width = (now / TOTAL * 100).toFixed(1) + "%";
+      var idx = -1;
+      for (var i = 0; i < LYRICS.length; i++) {
+        if (LYRICS[i][0] <= now) idx = i;
+      }
+      if (idx !== activeLine) {
+        if (activeLine >= 0) lyLines[activeLine].classList.remove("active");
+        activeLine = idx;
+        if (idx >= 0) lyLines[idx].classList.add("active");
+        lyInner.style.transform = "translateY(" + (74 - Math.max(0, idx) * 25) + "px)";
+      }
+    }
+
+    if (reduced) {
+      renderClock(43);
+      vizTick(1.2);
+    } else {
+      var clock = { now: 11, last: 0, started: false };
+      var clockTextAt = 0, clockVizAt = 0;
+      function focusLoop(nowMs) {
+        var t = nowMs / 1000;
+        if (!clock.started) { clock.last = t; clock.started = true; }
+        var dt = Math.min(0.25, t - clock.last);
+        clock.last = t;
+        clock.now += dt;
+        if (clock.now >= TOTAL) clock.now = 0;
+        if (t - clockTextAt >= 0.12) {
+          clockTextAt = t;
+          renderClock(clock.now);
+        }
+        if (t - clockVizAt >= 0.14) {
+          clockVizAt = t;
+          vizTick(t);
+        }
+        requestAnimationFrame(focusLoop);
+      }
+      var focusRunning = false;
+      function focusStart() {
+        if (!focusRunning) {
+          focusRunning = true;
+          clock.started = false;
+          requestAnimationFrame(focusLoop);
+        }
+      }
+      if ("IntersectionObserver" in window) {
+        new IntersectionObserver(function (entries) {
+          entries[0].isIntersecting ? focusStart() : (focusRunning = false);
+        }, { threshold: 0 }).observe(focusWin);
+      } else {
+        focusStart();
+      }
+      renderClock(11);
+      vizTick(0.4);
+    }
+  }
+
+  /* 3d tilt on hover for the terminal, focus window and gallery cards */
   var finePointer = window.matchMedia("(pointer: fine)").matches;
   function tilt(el, max) {
     el.addEventListener("mousemove", function (e) {
@@ -582,6 +929,7 @@ cd Volna-0.2.1-linux-x86_64</pre></div></li>
   if (finePointer && !reduced) {
     var termEl = document.querySelector(".term");
     if (termEl) tilt(termEl, 4);
+    if (focusWin) tilt(focusWin, 3);
     document.querySelectorAll(".g-card").forEach(function (card) { tilt(card, 6); });
   }
 
