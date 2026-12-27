@@ -964,6 +964,9 @@ fn drain_until_shutdown(cmd_rx: Receiver<PlayerCommand>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // PathBuf is only imported at module level under cfg(unix) above, but
+    // the resolver tests below are platform-independent.
+    use std::path::PathBuf;
 
     #[test]
     fn crossfade_gain_is_equal_power_and_clamps_to_exact_endpoints() {
