@@ -78,8 +78,12 @@ jobs:
           $env:SLSKD_INCOMPLETE_DIR = "$runtime/downloads/incomplete"
           $env:SLSKD_USERNAME = 'volna-local'
           $env:SLSKD_PASSWORD = 'synthetic-web-password'
-          $key = 'role=Administrator;cidr=127.0.0.1/32;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-          $env:SLSKD_API_KEY = $key
+          # The configured SLSKD_API_KEY carries role/cidr options, but the
+          # X-API-Key header must carry only the raw key: slskd compares the
+          # header against the parsed key with exact equality (0.26.2
+          # SecurityService.AuthenticateWithApiKey).
+          $hexKey = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+          $env:SLSKD_API_KEY = "role=Administrator;cidr=127.0.0.1/32;$hexKey"
           $env:SLSKD_SLSK_USERNAME = 'synthetic-user'
           $env:SLSKD_SLSK_PASSWORD = 'synthetic-password'
           $outLog = Join-Path $env:RUNNER_TEMP 'slskd.out.log'
@@ -93,7 +97,7 @@ jobs:
             Start-Sleep -Seconds 3
             try {
               $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 `
-                -Uri 'http://127.0.0.1:5061/api/v0/server' -Headers @{ 'X-API-Key' = $key }
+                -Uri 'http://127.0.0.1:5061/api/v0/server' -Headers @{ 'X-API-Key' = $hexKey }
               $last = "HTTP $($r.StatusCode)"
               if ($r.StatusCode -eq 200) { $ok = $true; break }
             } catch {
@@ -148,7 +152,12 @@ jobs:
           export SLSKD_INCOMPLETE_DIR="$runtime/downloads/incomplete"
           export SLSKD_USERNAME=volna-local
           export SLSKD_PASSWORD=synthetic-web-password
-          export SLSKD_API_KEY='role=Administrator;cidr=127.0.0.1/32;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+          # The configured SLSKD_API_KEY carries role/cidr options, but the
+          # X-API-Key header must carry only the raw key: slskd compares the
+          # header against the parsed key with exact equality (0.26.2
+          # SecurityService.AuthenticateWithApiKey).
+          hex_key=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          export SLSKD_API_KEY="role=Administrator;cidr=127.0.0.1/32;$hex_key"
           export SLSKD_SLSK_USERNAME=synthetic-user
           export SLSKD_SLSK_PASSWORD=synthetic-password
           ./slskd-unpacked/slskd >"$runtime/slskd.out.log" 2>"$runtime/slskd.err.log" &
@@ -157,7 +166,7 @@ jobs:
           ok=0
           last='no request yet'
           while [ "$SECONDS" -lt "$deadline" ]; do
-            body=$(curl -s -w '\n%{http_code}' -H "X-API-Key: $SLSKD_API_KEY" \
+            body=$(curl -s -w '\n%{http_code}' -H "X-API-Key: $hex_key" \
               http://127.0.0.1:5061/api/v0/server || true)
             last="HTTP $(printf '%s' "$body" | tail -1)"
             if [ "$(printf '%s' "$body" | tail -1)" = "200" ]; then ok=1; break; fi
