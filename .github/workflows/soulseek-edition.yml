@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  EDITION_VERSION: 0.3.0-soulseek.1
+  EDITION_VERSION: 0.3.0-soulseek.2
 
 jobs:
   build:
@@ -30,10 +30,27 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Unit tests (Soulseek edition)
-        run: cargo test --release --features soulseek-edition --locked
-      - name: Build
-        run: cargo build --release --features soulseek-edition --locked
+      - name: "Unit tests (full edition: slskd + Yandex)"
+        run: cargo test --release --locked
+      - name: "Build (full edition: slskd + Yandex)"
+        run: cargo build --release --locked
+      - name: Verify Yandex paths are compiled in (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes('target/release/volna.exe'))
+          if ($text -notmatch '(?i)yandex') {
+            throw 'Yandex downloader strings missing from the binary'
+          }
+          Write-Host 'Yandex downloader strings present: PASS'
+      - name: Verify Yandex paths are compiled in (macOS)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -qi yandex target/release/volna
+          echo 'Yandex downloader strings present: PASS'
       - name: Download bundled slskd
         shell: bash
         run: |
@@ -213,7 +230,7 @@ jobs:
           Copy-Item target/release/volna.exe "$stage/volna.exe"
           Copy-Item slskd-unpacked/* "$stage/volna-slskd/" -Recurse
           Copy-Item README.md, THIRD_PARTY_NOTICES.md, SLSKD-NOTICE.md, `
-            README-SOULSEEK-RU.txt $stage
+            README-FULL-RU.txt $stage
           Copy-Item docs/volna-mark.svg "$stage/volna.svg"
           Copy-Item docs/index.html, docs/volna-mark.svg, docs/volna-library.png, `
             docs/volna-focus.png, docs/volna-crate-mix.png "$stage/docs/"
@@ -221,7 +238,7 @@ jobs:
           Push-Location $stage
           try {
             $lines = foreach ($f in 'volna.exe', 'volna-slskd/slskd.exe', 'README.md', `
-              'README-SOULSEEK-RU.txt', 'SLSKD-NOTICE.md', 'THIRD_PARTY_NOTICES.md') {
+              'README-FULL-RU.txt', 'SLSKD-NOTICE.md', 'THIRD_PARTY_NOTICES.md') {
               $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
               "$h  $f"
             }
@@ -239,14 +256,14 @@ jobs:
           mkdir -p "$stage/docs" "$stage/volna-slskd"
           cp target/release/volna "$stage/volna"
           cp -r slskd-unpacked/. "$stage/volna-slskd/"
-          cp README.md THIRD_PARTY_NOTICES.md SLSKD-NOTICE.md README-SOULSEEK-RU.txt "$stage/"
+          cp README.md THIRD_PARTY_NOTICES.md SLSKD-NOTICE.md README-FULL-RU.txt "$stage/"
           cp docs/volna-mark.svg "$stage/volna.svg"
           cp docs/index.html docs/volna-mark.svg docs/volna-library.png \
             docs/volna-focus.png docs/volna-crate-mix.png "$stage/docs/"
           cp -r third_party_licenses "$stage/"
           chmod +x "$stage/volna" "$stage/volna-slskd/slskd"
           ( cd "$stage" && shasum -a 256 volna volna-slskd/slskd README.md \
-            README-SOULSEEK-RU.txt SLSKD-NOTICE.md THIRD_PARTY_NOTICES.md > SHA256SUMS.txt )
+            README-FULL-RU.txt SLSKD-NOTICE.md THIRD_PARTY_NOTICES.md > SHA256SUMS.txt )
           tar -czf "$stage.tar.gz" "$stage"
           shasum -a 256 "$stage.tar.gz" > "$stage.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
@@ -285,17 +302,18 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --prerelease \
             --target "$GITHUB_SHA" \
-            --title "Volna $ver (Windows x64, bundled slskd)" \
+            --title "Volna $ver (Windows x64, bundled slskd + Yandex Music)" \
             --notes "$(cat <<'NOTES'
-          Prerelease of Volna 0.3.0 with the official, unmodified slskd 0.26.2 bundled — Soulseek works out of the box.
+          Prerelease of Volna 0.3.0 — everything in one archive: the official, unmodified slskd 0.26.2 bundled AND Yandex Music downloads. Nothing else to install or configure.
 
           - F6 → Soulseek login starts the bundled client on 127.0.0.1 automatically: no separate slskd install, no API key entry.
+          - Ctrl+W downloads from Yandex Music: token extraction is built in (`volna --extract-yandex-token`), downloads need curl + ffmpeg in PATH.
           - Credentials are stored with Windows DPAPI, the API key is temporary and loopback-only, nothing is shared by default, and the child process stops when Volna exits. An external slskd (`slskd.key` / `VOLNA_SLSKD_API_KEY`) still works.
-          - Yandex Music paths (token-extraction CLI, Ctrl+W downloads) are disabled in this edition by design; local Luna import (Ctrl+D), export of local files (Ctrl+E), search (F7), library and playback are unchanged.
-          - Bundled slskd is AGPL-3.0; see SLSKD-NOTICE.md inside the archive.
+          - Local Luna import (Ctrl+D), export of local files (Ctrl+E), search (F7), library and playback are unchanged.
+          - Bundled slskd is AGPL-3.0; see SLSKD-NOTICE.md inside the archive. Russian instructions: README-FULL-RU.txt.
           - Binaries are unsigned: SmartScreen may warn ("More info" → "Run anyway").
           - Archive SHA-256: see the SHA256SUMS.windows.txt asset attached to this release; SHA256SUMS.txt inside the archive covers the main files.
-          - Verified on GitHub's Windows x64 runners (build, unit tests, synthetic slskd start/stop); NOT tested on physical Windows hardware.
+          - Verified on GitHub's Windows x64 runners (build, unit tests, synthetic slskd start/stop, Yandex strings check); NOT tested on physical Windows hardware.
           NOTES
           )" \
             "Volna-$ver-windows-x86_64.zip" \
@@ -304,17 +322,18 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --prerelease \
             --target "$GITHUB_SHA" \
-            --title "Volna $ver (macOS Intel x64, bundled slskd)" \
+            --title "Volna $ver (macOS Intel x64, bundled slskd + Yandex Music)" \
             --notes "$(cat <<'NOTES'
-          Prerelease of Volna 0.3.0 with the official, unmodified slskd 0.26.2 bundled — Soulseek works out of the box.
+          Prerelease of Volna 0.3.0 — everything in one archive: the official, unmodified slskd 0.26.2 bundled AND Yandex Music downloads. Nothing else to install or configure.
 
           - F6 → Soulseek login starts the bundled client on 127.0.0.1 automatically: no separate slskd install, no API key entry.
+          - Ctrl+W downloads from Yandex Music: token extraction is built in (`volna --extract-yandex-token`), downloads need curl + ffmpeg in PATH.
           - Credentials are stored in the macOS keychain, the API key is temporary and loopback-only, nothing is shared by default, and the child process stops when Volna exits. An external slskd (`slskd.key` / `VOLNA_SLSKD_API_KEY`) still works.
-          - Yandex Music paths (token-extraction CLI, Ctrl+W downloads) are disabled in this edition by design; local Luna import (Ctrl+D), export of local files (Ctrl+E), search (F7), library and playback are unchanged.
-          - Bundled slskd is AGPL-3.0; see SLSKD-NOTICE.md inside the archive.
-          - Binaries are unsigned and un-notarized: Gatekeeper may block first launch (right-click → Open, or clear the quarantine xattr as described in README-SOULSEEK-RU.txt).
+          - Local Luna import (Ctrl+D), export of local files (Ctrl+E), search (F7), library and playback are unchanged.
+          - Bundled slskd is AGPL-3.0; see SLSKD-NOTICE.md inside the archive. Russian instructions: README-FULL-RU.txt.
+          - Binaries are unsigned and un-notarized: Gatekeeper may block first launch (right-click → Open, or clear the quarantine xattr as described in README-FULL-RU.txt).
           - Archive SHA-256: see the SHA256SUMS.macos.txt asset attached to this release; SHA256SUMS.txt inside the archive covers the main files.
-          - Verified on GitHub's macOS Intel runners (build, unit tests, synthetic slskd start/stop); NOT tested on physical Mac hardware.
+          - Verified on GitHub's macOS Intel runners (build, unit tests, synthetic slskd start/stop, Yandex strings check); NOT tested on physical Mac hardware.
           NOTES
           )" \
             "Volna-$ver-macos-x86_64.tar.gz" \
