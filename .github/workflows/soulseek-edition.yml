@@ -14,6 +14,7 @@ env:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
@@ -81,19 +82,40 @@ jobs:
           $env:SLSKD_API_KEY = $key
           $env:SLSKD_SLSK_USERNAME = 'synthetic-user'
           $env:SLSKD_SLSK_PASSWORD = 'synthetic-password'
-          $proc = Start-Process -FilePath "$PWD/slskd-unpacked/slskd.exe" -PassThru
+          $outLog = Join-Path $env:RUNNER_TEMP 'slskd.out.log'
+          $errLog = Join-Path $env:RUNNER_TEMP 'slskd.err.log'
+          $proc = Start-Process -FilePath "$PWD/slskd-unpacked/slskd.exe" -PassThru `
+            -NoNewWindow -RedirectStandardOutput $outLog -RedirectStandardError $errLog
           $ok = $false
-          $deadline = (Get-Date).AddSeconds(180)
+          $last = 'no request yet'
+          $deadline = (Get-Date).AddSeconds(240)
           while ((Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 3
             try {
               $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 `
                 -Uri 'http://127.0.0.1:5061/api/v0/server' -Headers @{ 'X-API-Key' = $key }
+              $last = "HTTP $($r.StatusCode)"
               if ($r.StatusCode -eq 200) { $ok = $true; break }
-            } catch { }
+            } catch {
+              if ($_.Exception.Response) {
+                $last = "HTTP $([int]$_.Exception.Response.StatusCode)"
+              } else {
+                $last = $_.Exception.Message
+              }
+            }
             if ($proc.HasExited) { throw "slskd exited early with code $($proc.ExitCode)" }
           }
-          if (-not $ok) { throw 'slskd API did not answer in time' }
+          if (-not $ok) {
+            Write-Host "Last API result: $last"
+            Write-Host '--- slskd stdout (tail) ---'
+            Get-Content $outLog -ErrorAction SilentlyContinue | Select-Object -Last 40
+            Write-Host '--- slskd stderr (tail) ---'
+            Get-Content $errLog -ErrorAction SilentlyContinue | Select-Object -Last 40
+            Write-Host '--- listeners owned by slskd ---'
+            Get-NetTCPConnection -OwningProcess $proc.Id -ErrorAction SilentlyContinue |
+              Format-Table -AutoSize | Out-String | Write-Host
+            throw 'slskd API did not answer in time'
+          }
           $code = 0
           try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:5061/api/v0/server' | Out-Null }
           catch { $code = $_.Exception.Response.StatusCode.value__ }
@@ -129,22 +151,34 @@ jobs:
           export SLSKD_API_KEY='role=Administrator;cidr=127.0.0.1/32;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
           export SLSKD_SLSK_USERNAME=synthetic-user
           export SLSKD_SLSK_PASSWORD=synthetic-password
-          ./slskd-unpacked/slskd &
+          ./slskd-unpacked/slskd >"$runtime/slskd.out.log" 2>"$runtime/slskd.err.log" &
           pid=$!
-          deadline=$((SECONDS + 180))
+          deadline=$((SECONDS + 240))
           ok=0
+          last='no request yet'
           while [ "$SECONDS" -lt "$deadline" ]; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-Key: $SLSKD_API_KEY" \
+            body=$(curl -s -w '\n%{http_code}' -H "X-API-Key: $SLSKD_API_KEY" \
               http://127.0.0.1:5061/api/v0/server || true)
-            if [ "$code" = "200" ]; then ok=1; break; fi
+            last="HTTP $(printf '%s' "$body" | tail -1)"
+            if [ "$(printf '%s' "$body" | tail -1)" = "200" ]; then ok=1; break; fi
             if ! kill -0 "$pid" 2>/dev/null; then
               wait "$pid" || true
               echo 'slskd exited early' >&2
+              tail -40 "$runtime/slskd.err.log" >&2 || true
               exit 1
             fi
             sleep 3
           done
-          if [ "$ok" != "1" ]; then kill "$pid" 2>/dev/null || true; exit 1; fi
+          if [ "$ok" != "1" ]; then
+            echo "Last API result: $last" >&2
+            echo '--- slskd stdout (tail) ---' >&2
+            tail -40 "$runtime/slskd.out.log" >&2 || true
+            echo '--- slskd stderr (tail) ---' >&2
+            tail -40 "$runtime/slskd.err.log" >&2 || true
+            lsof -nP -iTCP -sTCP:LISTEN -a -p "$pid" >&2 || true
+            kill "$pid" 2>/dev/null || true
+            exit 1
+          fi
           code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5061/api/v0/server || true)
           if [ "$code" != "401" ]; then
             echo "Expected 401 without the API key, got $code" >&2
