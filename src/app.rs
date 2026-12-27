@@ -17,6 +17,7 @@ use crate::terminal::CellSize;
 use crate::transfers::{Job, Transfers};
 use crate::util::{compress_home, expand_tilde};
 use crate::visualizer::VisualizerHandle;
+#[cfg(not(feature = "soulseek-edition"))]
 use crate::yandex;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -69,7 +70,9 @@ pub enum AppEvent {
     Catalog(u64, Result<catalog::Page, &'static str>),
     Imported(Result<&'static str, &'static str>),
     /// Bytes received so far for the running native Yandex download.
+    #[cfg(not(feature = "soulseek-edition"))]
     YandexProgress(String, u64),
+    #[cfg(not(feature = "soulseek-edition"))]
     YandexDownloaded(Result<String, &'static str>),
     Exported(Result<String, &'static str>),
     Soulseek(SearchResult),
@@ -1195,9 +1198,11 @@ impl App {
                 }
                 self.advance_transfers();
             }
+            #[cfg(not(feature = "soulseek-edition"))]
             AppEvent::YandexProgress(track, bytes) => {
                 self.transfers.yandex_progress = Some((track, bytes));
             }
+            #[cfg(not(feature = "soulseek-edition"))]
             AppEvent::YandexDownloaded(result) => {
                 self.transfers.yandex_progress = None;
                 let (status, failed) = match result {
@@ -2322,6 +2327,7 @@ impl App {
                         self.toast_error("Cannot start import");
                     }
                 }
+                #[cfg(not(feature = "soulseek-edition"))]
                 Job::Yandex { row, destination } => {
                     if self
                         .library

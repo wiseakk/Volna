@@ -22,6 +22,7 @@ pub mod transfers;
 pub mod ui;
 pub mod util;
 pub mod visualizer;
+#[cfg(not(feature = "soulseek-edition"))]
 pub mod yandex;
 #[cfg(not(feature = "soulseek-edition"))]
 pub mod yandex_token;

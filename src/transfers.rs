@@ -14,10 +14,8 @@ pub enum Job {
         source: PathBuf,
         destination: PathBuf,
     },
-    Yandex {
-        row: Row,
-        destination: PathBuf,
-    },
+    #[cfg(not(feature = "soulseek-edition"))]
+    Yandex { row: Row, destination: PathBuf },
 }
 
 impl Job {
@@ -27,6 +25,7 @@ impl Job {
                 format!("Soulseek · {peer} · {} · {}", files.len(), files[0].0)
             }
             Self::Import { row, .. } => format!("Luna · {} — {}", row.artist, row.title),
+            #[cfg(not(feature = "soulseek-edition"))]
             Self::Yandex { row, .. } => format!("Yandex · {} — {}", row.artist, row.title),
         }
     }
@@ -38,6 +37,7 @@ pub struct Transfers {
     pub pending: VecDeque<Job>,
     pub history: VecDeque<String>,
     /// Track label and bytes received for the running Yandex download.
+    #[cfg(not(feature = "soulseek-edition"))]
     pub yandex_progress: Option<(String, u64)>,
 }
 
@@ -45,6 +45,7 @@ impl Transfers {
     pub fn add(&mut self, mut job: Job) -> bool {
         let mut queued = self.active.iter().chain(&self.pending);
         match &mut job {
+            #[cfg(not(feature = "soulseek-edition"))]
             Job::Import { row, .. } | Job::Yandex { row, .. } => {
                 if queued.any(|j| {
                     matches!(
@@ -53,6 +54,13 @@ impl Transfers {
                         if row.id == other.id
                     )
                 }) {
+                    return false;
+                }
+            }
+            #[cfg(feature = "soulseek-edition")]
+            Job::Import { row, .. } => {
+                if queued.any(|j| matches!(j, Job::Import { row: other, .. } if row.id == other.id))
+                {
                     return false;
                 }
             }

@@ -3,6 +3,7 @@
 //! Ignored by default: it needs network access to Yandex and a valid token
 //! in `~/.config/volna/yandex_token` (or `VOLNA_YANDEX_TOKEN`). Run locally
 //! with `cargo test --test yandex_live --release -- --ignored --nocapture`.
+#![cfg(not(feature = "soulseek-edition"))]
 use std::path::PathBuf;
 use volna::catalog::{Match, Row};
 use volna::yandex;

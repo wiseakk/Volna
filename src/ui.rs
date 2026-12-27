@@ -5628,6 +5628,9 @@ fn draw_modal(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Opt
                 .map(|job| job.label())
                 .unwrap_or("Idle".into());
             put(buf, x, y + 1, w, &format!("Active · {active}"), normal);
+            // The flag only feeds the Yandex progress line below, which the
+            // Soulseek edition compiles out; gate the whole mechanism there.
+            #[cfg(not(feature = "soulseek-edition"))]
             let mut progress_drawn = false;
             if let Some(state) = app.soulseek_download.as_ref().filter(|s| !s.finished)
                 && let Some(p) = &state.progress
@@ -5641,10 +5644,14 @@ fn draw_modal(buf: &mut Buffer, area: Rect, app: &mut App, modal: &Modal) -> Opt
                     p.speed / 1048576.0
                 );
                 put(buf, x, y + 2, w, &line, normal);
-                progress_drawn = true;
+                #[cfg(not(feature = "soulseek-edition"))]
+                {
+                    progress_drawn = true;
+                }
             }
             // Jobs run serially, so Yandex progress only appears between
             // Soulseek transfers; both never share the progress line.
+            #[cfg(not(feature = "soulseek-edition"))]
             if !progress_drawn && let Some((track, bytes)) = &jobs.yandex_progress {
                 put(
                     buf,
