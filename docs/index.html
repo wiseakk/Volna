@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#10090b">
 <meta property="og:title" content="Volna — музыка в терминале Linux">
 <meta property="og:description" content="Локальная музыка в терминале Linux.">
-<meta property="og:image" content="https://wiseakk.github.io/Volna/gallery/albums.webp">
+<meta property="og:image" content="https://wiseakk.github.io/Volna/volna-albums.png">
 <link rel="canonical" href="https://wiseakk.github.io/Volna/">
 <link rel="icon" href="./volna-mark.svg" type="image/svg+xml">
 <style>
@@ -41,6 +41,14 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
 .signal{position:absolute;z-index:-1;pointer-events:none;width:min(1430px,124%);max-width:none;left:50%;top:32%;transform:translateX(-50%);opacity:.59;overflow:visible}
 @media (prefers-reduced-motion:no-preference){.signal path{stroke-dasharray:1600;animation:draw-signal 1.65s ease-out both}.signal path:nth-child(2){animation-delay:.11s}.signal path:nth-child(3){animation-delay:.22s}}@keyframes draw-signal{from{stroke-dashoffset:1600;opacity:.1}to{stroke-dashoffset:0;opacity:1}}
 @media(max-width:650px){.signal{width:180%;top:40%;opacity:.55}}
+
+.light-stage{width:100%;max-height:min(67vh,calc(100vh - 163px));max-height:min(67dvh,calc(100dvh - 163px));overflow:auto;overscroll-behavior:contain;background:#0d0a0c;scrollbar-color:#895063 #1b1115}
+.light-stage .light-img{max-height:min(67vh,calc(100vh - 163px));max-height:min(67dvh,calc(100dvh - 163px));max-width:none;touch-action:pan-y pinch-zoom}
+.light-stage[data-zoom="2"] .light-img,.light-stage[data-zoom="3"] .light-img{height:auto;max-height:none;touch-action:pan-x pan-y pinch-zoom;cursor:grab}
+.light-stage[data-zoom="2"] .light-img{width:200%}.light-stage[data-zoom="3"] .light-img{width:300%}.light-stage[data-dragging] .light-img{cursor:grabbing}
+.zoom-row{display:flex;align-items:center;gap:6px;padding:4px 10px 6px;border-top:1px solid var(--edge)}.zoom-row .zoom{font:650 .83rem var(--mono)}.zoom[aria-pressed=true]{border-color:var(--red);color:var(--red);background:#38131e}#zoom-hint{margin-left:3px;color:var(--muted);font-size:.75rem}
+.fragment .caption b::after{content:" · фрагмент";color:var(--red);font-weight:550}
+@media(max-width:650px){.hero .product-frame img{aspect-ratio:4/3;object-fit:cover;object-position:55% 26%}.slide:not(.fragment) img{aspect-ratio:3/2;object-fit:cover}.zoom-row{padding-inline:7px}.zoom-row .ctrl{min-width:44px}}
 </style>
 </head>
 <body id="top">
@@ -63,10 +71,10 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
 <p class="hero-version mono">v0.2.1 · Linux / x86_64</p>
 </div>
 <figure class="product">
-<a class="product-frame" href="#screenshots" aria-label="Смотреть все девять скриншотов Volna">
-<img src="./gallery/albums.webp" width="1440" height="810" alt="Volna в терминале: сетка обложек альбомов из локальной библиотеки" decoding="async" fetchpriority="high">
+<a class="product-frame" href="./volna-albums.png" data-feature-shot="0" aria-label="Увеличить скриншот Volna">
+<img src="./volna-albums.png" width="1600" height="900" alt="Volna в терминале: сетка обложек альбомов из локальной библиотеки" decoding="async" fetchpriority="high">
 </a>
-<figcaption><span class="mono">Volna / в терминале</span><a href="#screenshots">Все 9 скриншотов</a></figcaption>
+<figcaption><span>Нажми на кадр, чтобы увеличить</span><a href="#screenshots">Все 9 скриншотов</a></figcaption>
 </figure>
 </div>
 </section>
@@ -75,24 +83,24 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
 <article class="story" id="focus"><div>
 <span class="key">f</span><h3>Один трек. Остальное уходит с экрана.</h3>
 <p>Режим Focus оставляет обложку, управление и визуализатор. Тема From cover подбирает цвета по обложке. Синхронный текст появляется, если у трека он доступен.</p>
-</div><a class="story-shot" href="./gallery/focus-goddess.webp" aria-label="Увеличить снимок режима Focus"><img src="./gallery/focus-goddess.webp" width="1440" height="810" loading="lazy" decoding="async" alt="Режим Focus в тёплой палитре с визуализатором внизу"></a></article>
+</div><a class="story-shot" href="./gallery/focus-goddess-detail.png" data-feature-shot="2" aria-label="Увеличить снимок режима Focus"><img src="./gallery/focus-goddess-detail.png" width="1548" height="486" loading="lazy" decoding="async" alt="Фрагмент режима Focus: волна в тёплой палитре и управление"></a></article>
 <article class="story alternates"><div><span class="key">/</span><h3>Не теряйся в своей библиотеке.</h3>
 <p>Volna раскладывает локальные треки по альбомам и исполнителям. Ищи по тегам, открывай карточку альбома и собирай очередь.</p>
-</div><a class="story-shot" href="./gallery/artist.webp" aria-label="Увеличить снимок карточки альбома"><img src="./gallery/artist.webp" width="1440" height="810" loading="lazy" decoding="async" alt="Список дорожек альбома с длительностью"></a></article>
+</div><a class="story-shot" href="./volna-artist.png" data-feature-shot="5" aria-label="Увеличить снимок карточки альбома"><img src="./volna-artist.png" width="1600" height="900" loading="lazy" decoding="async" alt="Список дорожек альбома с длительностью"></a></article>
 <div class="shortcut-note"><span class="key">v</span><p><strong>Столбцы, волна или символы.</strong> Визуализатор получает сигнал от монитора выхода PipeWire-Pulse.</p></div>
 </section>
 <section class="wrap gallery" id="screenshots" aria-labelledby="gallery-title">
-<div class="gallery-head"><div><p class="eyebrow mono">02 / Галерея</p><h2 id="gallery-title">Девять кадров Volna</h2><p class="gallery-help">Листай вбок. Нажми на кадр, чтобы увеличить.</p></div><div class="gallery-actions" id="gallery-controls" hidden><button type="button" class="ctrl" id="prev" aria-label="Предыдущий кадр">‹</button><span class="count" id="count" role="status">01 / 09</span><button type="button" class="ctrl" id="next" aria-label="Следующий кадр">›</button></div></div>
-<ul class="reel" id="reel" aria-label="Скриншоты из терминала" tabindex="0"><li class="slide" id="shot-1"><a href="./gallery/albums.webp" data-shot="0" aria-label="Увеличить кадр: Альбомы"><img width="1440" height="810" src="./gallery/albums.webp" alt="Сетка обложек локальной библиотеки" decoding="async" fetchpriority="high"></a><p class="caption"><b>Альбомы</b><span>Сетка обложек локальной библиотеки</span></p></li>
-<li class="slide" id="shot-2"><a href="./gallery/focus-sunday.webp" data-shot="1" aria-label="Увеличить кадр: Focus · циан"><img width="1440" height="810" src="./gallery/focus-sunday.webp" alt="Цвета обложки меняют тему Focus" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · циан</b><span>Цвета обложки меняют тему Focus</span></p></li>
-<li class="slide" id="shot-3"><a href="./gallery/focus-goddess.webp" data-shot="2" aria-label="Увеличить кадр: Focus · янтарь"><img width="1440" height="810" src="./gallery/focus-goddess.webp" alt="Режим Focus в другой палитре" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · янтарь</b><span>Режим Focus в другой палитре</span></p></li>
-<li class="slide" id="shot-4"><a href="./gallery/focus.webp" data-shot="3" aria-label="Увеличить кадр: Focus · спектр"><img width="1440" height="810" src="./gallery/focus.webp" alt="Обложка, панель воспроизведения и визуализатор" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · спектр</b><span>Обложка, панель воспроизведения и визуализатор</span></p></li>
-<li class="slide" id="shot-5"><a href="./gallery/focus-half.webp" data-shot="4" aria-label="Увеличить кадр: Focus · узкое окно"><img width="778" height="900" src="./gallery/focus-half.webp" alt="Volna в компактном терминале" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · узкое окно</b><span>Volna в компактном терминале</span></p></li>
-<li class="slide" id="shot-6"><a href="./gallery/artist.webp" data-shot="5" aria-label="Увеличить кадр: Альбом изнутри"><img width="1440" height="810" src="./gallery/artist.webp" alt="Дорожки альбома с длительностью" decoding="async" loading="lazy"></a><p class="caption"><b>Альбом изнутри</b><span>Дорожки альбома с длительностью</span></p></li>
-<li class="slide" id="shot-7"><a href="./gallery/library.webp" data-shot="6" aria-label="Увеличить кадр: Библиотека"><img width="1440" height="810" src="./gallery/library.webp" alt="Список треков и боковая панель" decoding="async" loading="lazy"></a><p class="caption"><b>Библиотека</b><span>Список треков и боковая панель</span></p></li>
-<li class="slide" id="shot-8"><a href="./gallery/tracks.webp" data-shot="7" aria-label="Увеличить кадр: Треки"><img width="1440" height="810" src="./gallery/tracks.webp" alt="Таблица треков с исполнителями и длительностью" decoding="async" loading="lazy"></a><p class="caption"><b>Треки</b><span>Таблица треков с исполнителями и длительностью</span></p></li>
-<li class="slide" id="shot-9"><a href="./gallery/crate-mix.webp" data-shot="8" aria-label="Увеличить кадр: Crate Mix"><img width="1440" height="923" src="./gallery/crate-mix.webp" alt="Случайная подборка внутри Volna" decoding="async" loading="lazy"></a><p class="caption"><b>Crate Mix</b><span>Случайная подборка внутри Volna</span></p></li></ul>
-<nav class="indices" aria-label="Номер скриншота"><a href="#shot-1" aria-current="true" aria-label="Кадр 1: Альбомы" class="index-link">01</a><a href="#shot-2" aria-label="Кадр 2: Focus · циан" class="index-link">02</a><a href="#shot-3" aria-label="Кадр 3: Focus · янтарь" class="index-link">03</a><a href="#shot-4" aria-label="Кадр 4: Focus · спектр" class="index-link">04</a><a href="#shot-5" aria-label="Кадр 5: Focus · узкое окно" class="index-link">05</a><a href="#shot-6" aria-label="Кадр 6: Альбом изнутри" class="index-link">06</a><a href="#shot-7" aria-label="Кадр 7: Библиотека" class="index-link">07</a><a href="#shot-8" aria-label="Кадр 8: Треки" class="index-link">08</a><a href="#shot-9" aria-label="Кадр 9: Crate Mix" class="index-link">09</a></nav>
+<div class="gallery-head"><div><p class="eyebrow mono">02 / Галерея</p><h2 id="gallery-title">Девять кадров Volna</h2><p class="gallery-help">Листай вбок. Нажми на кадр и выбери 2× или 3×.</p></div><div class="gallery-actions" id="gallery-controls" hidden><button type="button" class="ctrl" id="prev" aria-label="Предыдущий кадр">‹</button><span class="count" id="count" role="status">01 / 09</span><button type="button" class="ctrl" id="next" aria-label="Следующий кадр">›</button></div></div>
+<ul class="reel" id="reel" aria-label="Скриншоты из терминала" tabindex="0"><li class="slide" id="shot-1"><a href="./volna-albums.png" data-shot="0" aria-label="Увеличить кадр: Альбомы"><img width="1600" height="900" src="./volna-albums.png" alt="Сетка обложек локальной библиотеки" decoding="async" fetchpriority="high"></a><p class="caption"><b>Альбомы</b><span>Сетка обложек локальной библиотеки</span></p></li>
+<li class="slide fragment" id="shot-2"><a href="./gallery/focus-sunday-detail.png" data-shot="1" aria-label="Увеличить кадр: Focus · циан"><img width="1548" height="351" src="./gallery/focus-sunday-detail.png" alt="Синяя волна и панель воспроизведения" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · циан</b><span>Синяя волна и панель воспроизведения</span></p></li>
+<li class="slide fragment" id="shot-3"><a href="./gallery/focus-goddess-detail.png" data-shot="2" aria-label="Увеличить кадр: Focus · янтарь"><img width="1548" height="486" src="./gallery/focus-goddess-detail.png" alt="Тёплая палитра и широкая волна" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · янтарь</b><span>Тёплая палитра и широкая волна</span></p></li>
+<li class="slide fragment" id="shot-4"><a href="./gallery/focus-detail.png" data-shot="3" aria-label="Увеличить кадр: Focus · обложка"><img width="323" height="340" src="./gallery/focus-detail.png" alt="Обложка и информация о треке в Focus" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · обложка</b><span>Обложка и информация о треке в Focus</span></p></li>
+<li class="slide fragment" id="shot-5"><a href="./gallery/focus-half-detail.png" data-shot="4" aria-label="Увеличить кадр: Focus · узкое окно"><img width="305" height="416" src="./gallery/focus-half-detail.png" alt="Обложка и метаданные в узком терминале" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · узкое окно</b><span>Обложка и метаданные в узком терминале</span></p></li>
+<li class="slide" id="shot-6"><a href="./volna-artist.png" data-shot="5" aria-label="Увеличить кадр: Альбом изнутри"><img width="1600" height="900" src="./volna-artist.png" alt="Дорожки альбома с длительностью" decoding="async" loading="lazy"></a><p class="caption"><b>Альбом изнутри</b><span>Дорожки альбома с длительностью</span></p></li>
+<li class="slide fragment" id="shot-7"><a href="./gallery/library-detail.png" data-shot="6" aria-label="Увеличить кадр: Библиотека"><img width="455" height="529" src="./gallery/library-detail.png" alt="Навигация по библиотеке и названия треков" decoding="async" loading="lazy"></a><p class="caption"><b>Библиотека</b><span>Навигация по библиотеке и названия треков</span></p></li>
+<li class="slide fragment" id="shot-8"><a href="./gallery/tracks-detail.png" data-shot="7" aria-label="Увеличить кадр: Треки"><img width="496" height="540" src="./gallery/tracks-detail.png" alt="Длительность треков и панель воспроизведения" decoding="async" loading="lazy"></a><p class="caption"><b>Треки</b><span>Длительность треков и панель воспроизведения</span></p></li>
+<li class="slide fragment" id="shot-9"><a href="./gallery/crate-mix-detail.png" data-shot="8" aria-label="Увеличить кадр: Crate Mix"><img width="1600" height="853" src="./gallery/crate-mix-detail.png" alt="Случайная подборка внутри Volna" decoding="async" loading="lazy"></a><p class="caption"><b>Crate Mix</b><span>Случайная подборка внутри Volna</span></p></li></ul>
+<nav class="indices" aria-label="Номер скриншота"><a href="#shot-1" aria-current="true" aria-label="Кадр 1: Альбомы" class="index-link">01</a><a href="#shot-2" aria-label="Кадр 2: Focus · циан" class="index-link">02</a><a href="#shot-3" aria-label="Кадр 3: Focus · янтарь" class="index-link">03</a><a href="#shot-4" aria-label="Кадр 4: Focus · обложка" class="index-link">04</a><a href="#shot-5" aria-label="Кадр 5: Focus · узкое окно" class="index-link">05</a><a href="#shot-6" aria-label="Кадр 6: Альбом изнутри" class="index-link">06</a><a href="#shot-7" aria-label="Кадр 7: Библиотека" class="index-link">07</a><a href="#shot-8" aria-label="Кадр 8: Треки" class="index-link">08</a><a href="#shot-9" aria-label="Кадр 9: Crate Mix" class="index-link">09</a></nav>
 </section>
 <section class="wrap section install" id="install" aria-labelledby="install-title">
 <div><p class="eyebrow mono">03 / Установка</p><h2 id="install-title">Первый запуск</h2><p>Linux x86_64, glibc 2.43+ и <code>mpv</code>. Скачай архив и <code>SHA256SUMS.txt</code> в одну папку.</p><div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Страница релиза</a><a class="ghost" href="https://github.com/wiseakk/Volna#сборка-из-исходников">Из исходников</a></div></div>
@@ -103,7 +111,7 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
 </section>
 </main>
 <footer class="wrap foot"><span>Volna / Linux</span><a href="https://github.com/wiseakk/Volna">Исходный код на GitHub</a></footer>
-<dialog id="light" aria-labelledby="light-title"><div class="light-head"><strong id="light-title">Скриншот Volna</strong><button class="ctrl" id="close" type="button" autofocus>Закрыть</button></div><img class="light-img" id="light-img" alt=""><div class="light-controls"><button type="button" class="ctrl" id="light-prev" aria-label="Предыдущий скриншот">‹</button><span class="count" id="light-count" role="status">01 / 09</span><button type="button" class="ctrl" id="light-next" aria-label="Следующий скриншот">›</button></div></dialog>
+<dialog id="light" aria-labelledby="light-title"><div class="light-head"><strong id="light-title">Скриншот Volna</strong><button class="ctrl" id="close" type="button" autofocus>Закрыть</button></div><div class="light-stage" id="light-stage" tabindex="0" aria-label="Прокручиваемый скриншот"><img class="light-img" id="light-img" alt="" draggable="false"></div><div class="zoom-row" id="zoom-row" role="group" aria-label="Масштаб скриншота"><button type="button" class="ctrl zoom" data-zoom="1" aria-pressed="true">1×</button><button type="button" class="ctrl zoom" data-zoom="2" aria-pressed="false">2×</button><button type="button" class="ctrl zoom" data-zoom="3" aria-pressed="false">3×</button><span id="zoom-hint">Увеличь, чтобы прочитать детали</span></div><div class="light-controls"><button type="button" class="ctrl" id="light-prev" aria-label="Предыдущий скриншот">‹</button><span class="count" id="light-count" role="status">01 / 09</span><button type="button" class="ctrl" id="light-next" aria-label="Следующий скриншот">›</button></div></dialog>
 <script>
 (() => {
   const get = id => document.getElementById(id);
@@ -114,6 +122,8 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
   const prev = get("prev"), next = get("next");
   const light = get("light"), lightImg = get("light-img");
   const lightPrev = get("light-prev"), lightNext = get("light-next");
+  const stage = get("light-stage"), zoomButtons = [...document.querySelectorAll("[data-zoom]")].filter(b => b.tagName === "BUTTON");
+  let zoom = 1, drag = null;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const format = i => String(i+1).padStart(2, "0") + " / " + String(shots.length).padStart(2, "0");
   let active = 0, lightIdx = 0, opener = null, start = null;
@@ -177,9 +187,20 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
   reel.addEventListener("keydown", e => keys(e, d => move(active + d)));
   showState(0);
   get("gallery-controls").hidden = false;
+  function setZoom(level) {
+    const cx = zoom === 1 ? .5 : (stage.scrollLeft + stage.clientWidth / 2) / Math.max(1,stage.scrollWidth);
+    const cy = zoom === 1 ? .5 : (stage.scrollTop + stage.clientHeight / 2) / Math.max(1,stage.scrollHeight);
+    zoom = level;
+    stage.dataset.zoom = String(zoom);
+    stage.scrollLeft = zoom === 1 ? 0 : stage.scrollWidth * cx - stage.clientWidth / 2;
+    stage.scrollTop = zoom === 1 ? 0 : stage.scrollHeight * cy - stage.clientHeight / 2;
+    zoomButtons.forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.zoom) === zoom)));
+    get("zoom-hint").textContent = zoom === 1 ? "Увеличь, чтобы прочитать детали" : "Проведи по кадру, чтобы сдвинуть";
+  }
   function showLight(i) {
     if (i < 0 || i >= shots.length) return;
     lightIdx = i;
+    setZoom(1);
     lightImg.src = shots[i].href;
     lightImg.alt = shots[i].querySelector("img").alt;
     get("light-title").textContent = shots[i].nextElementSibling.querySelector("b").textContent;
@@ -188,16 +209,36 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
     lightNext.disabled = i === shots.length - 1;
   }
   if (typeof light.showModal === "function") {
-    shots.forEach((shot,i) => shot.addEventListener("click", e => {
+    const bind = (shot,i) => shot.addEventListener("click", e => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      e.preventDefault(); opener = shot; showLight(i); light.showModal();
-    }));
+      e.preventDefault(); opener = shot; light.showModal(); showLight(i);
+    });
+    shots.forEach(bind);
+    document.querySelectorAll("[data-feature-shot]").forEach(a => bind(a, Number(a.dataset.featureShot)));
+    zoomButtons.forEach(b => b.addEventListener("click", () => setZoom(Number(b.dataset.zoom))));
     get("close").addEventListener("click", () => light.close());
     light.addEventListener("close", () => { const trigger = opener; opener = null; trigger?.focus({preventScroll:true}); });
-    light.addEventListener("keydown", e => keys(e, d => showLight(lightIdx + d)));
+    light.addEventListener("keydown", e => {
+      if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(Math.min(3,zoom+1)); }
+      else if (e.key === "-") { e.preventDefault(); setZoom(Math.max(1,zoom-1)); }
+      else if (!(zoom > 1 && e.target === stage)) keys(e, d => showLight(lightIdx + d));
+    });
+    stage.addEventListener("pointerdown", e => {
+      if (zoom === 1 || e.pointerType !== "mouse" || e.button !== 0) return;
+      drag = [e.clientX,e.clientY,stage.scrollLeft,stage.scrollTop];
+      stage.setPointerCapture(e.pointerId);
+      stage.setAttribute("data-dragging","");
+      e.preventDefault();
+    });
+    stage.addEventListener("pointermove", e => {
+      if (!drag) return;
+      stage.scrollLeft = drag[2] + drag[0] - e.clientX;
+      stage.scrollTop = drag[3] + drag[1] - e.clientY;
+    });
+    for (const evt of ["pointerup","pointercancel","lostpointercapture"]) stage.addEventListener(evt, () => { drag=null; stage.removeAttribute("data-dragging"); });
     lightPrev.addEventListener("click", () => showLight(lightIdx - 1));
     lightNext.addEventListener("click", () => showLight(lightIdx + 1));
-    lightImg.addEventListener("pointerdown", e => { if(e.isPrimary && e.pointerType === "touch") start=[e.clientX,e.clientY]; });
+    lightImg.addEventListener("pointerdown", e => { if(zoom === 1 && e.isPrimary && e.pointerType === "touch") start=[e.clientX,e.clientY]; });
     lightImg.addEventListener("pointercancel", () => { start = null; });
     lightImg.addEventListener("pointerup", e => {
       if (!start) return;
