@@ -110,6 +110,7 @@ jobs:
         run: |
           ver="${GITHUB_REF_NAME#v}"
           gh release create "${GITHUB_REF_NAME}" \
+            --repo "$GITHUB_REPOSITORY" \
             Volna-"$ver"-linux-x86_64.tar.gz \
             Volna-"$ver"-windows-x86_64.zip \
             Volna-"$ver"-macos-x86_64.tar.gz \
