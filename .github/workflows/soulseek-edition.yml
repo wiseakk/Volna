@@ -294,6 +294,7 @@ jobs:
           - Yandex Music paths (token-extraction CLI, Ctrl+W downloads) are disabled in this edition by design; local Luna import (Ctrl+D), export of local files (Ctrl+E), search (F7), library and playback are unchanged.
           - Bundled slskd is AGPL-3.0; see SLSKD-NOTICE.md inside the archive.
           - Binaries are unsigned: SmartScreen may warn ("More info" → "Run anyway").
+          - Archive SHA-256: see the SHA256SUMS.windows.txt asset attached to this release; SHA256SUMS.txt inside the archive covers the main files.
           - Verified on GitHub's Windows x64 runners (build, unit tests, synthetic slskd start/stop); NOT tested on physical Windows hardware.
           NOTES
           )" \
@@ -312,6 +313,7 @@ jobs:
           - Yandex Music paths (token-extraction CLI, Ctrl+W downloads) are disabled in this edition by design; local Luna import (Ctrl+D), export of local files (Ctrl+E), search (F7), library and playback are unchanged.
           - Bundled slskd is AGPL-3.0; see SLSKD-NOTICE.md inside the archive.
           - Binaries are unsigned and un-notarized: Gatekeeper may block first launch (right-click → Open, or clear the quarantine xattr as described in README-SOULSEEK-RU.txt).
+          - Archive SHA-256: see the SHA256SUMS.macos.txt asset attached to this release; SHA256SUMS.txt inside the archive covers the main files.
           - Verified on GitHub's macOS Intel runners (build, unit tests, synthetic slskd start/stop); NOT tested on physical Mac hardware.
           NOTES
           )" \
