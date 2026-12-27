@@ -4,7 +4,10 @@ use super::{SearchResult, request, search_at};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::{self, DirBuilder, File};
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::io::Write;
 use std::net::TcpListener;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
@@ -14,12 +17,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const MARKER: &str = "soulseek-saved-login";
+#[cfg(target_os = "linux")]
 const KEY_ATTRS: [&str; 4] = [
     "application",
     "io.github.wiseakk.Volna",
     "service",
     "soulseek",
 ];
+#[cfg(windows)]
+const SAVED_FILE: &str = "soulseek-credentials";
 
 #[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Credentials {
@@ -61,6 +67,21 @@ struct ServerState {
 
 fn random_hex() -> std::io::Result<String> {
     let mut entropy = [0u8; 32];
+    #[cfg(windows)]
+    {
+        // RtlGenRandom (SystemFunction036) is the documented CSPRNG entry
+        // point on Windows and ships with kernel32, so no extra dependency
+        // is needed.
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SystemFunction036(pb_entropy: *mut u8, cb_entropy: u32) -> i32;
+        }
+        let ok = unsafe { SystemFunction036(entropy.as_mut_ptr(), entropy.len() as u32) };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    #[cfg(not(windows))]
     File::open("/dev/urandom")?.read_exact(&mut entropy)?;
     use fmt::Write;
     Ok(entropy
@@ -72,38 +93,47 @@ fn random_hex() -> std::io::Result<String> {
 }
 
 pub fn backend() -> Option<PathBuf> {
-    // The bundled companion is a Linux x86_64 build and the launcher below
-    // needs setpriv. Other platforms connect to a user-installed slskd
-    // through external mode (slskd.key / VOLNA_SLSKD_API_KEY, see README).
-    if !cfg!(target_os = "linux") {
-        return None;
+    #[cfg(target_os = "linux")]
+    {
+        // On Linux prefer the companion installed under the XDG data
+        // directory; the setpriv launcher below is Linux-only.
+        let data = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            });
+        if let Some(path) = data
+            .map(|p| p.join("volna/slskd/slskd"))
+            .filter(|p| p.is_file())
+        {
+            return Some(path);
+        }
     }
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-    data.map(|p| p.join("volna/slskd/slskd"))
-        .filter(|p| p.is_file())
-        .or_else(|| {
-            let path = std::env::current_exe()
-                .ok()?
-                .parent()?
-                .join("volna-slskd/slskd");
-            path.is_file().then_some(path)
-        })
+    // Fall back to (and on Windows/macOS use) the official slskd build
+    // shipped next to the Volna executable.
+    let mut path = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    path.push("volna-slskd");
+    #[cfg(windows)]
+    path.push("slskd.exe");
+    #[cfg(not(windows))]
+    path.push("slskd");
+    path.is_file().then_some(path)
 }
 
 pub fn has_saved(config: &Path) -> bool {
     config.join(MARKER).is_file()
 }
 
+#[cfg(target_os = "linux")]
 fn keyring(action: &str) -> Command {
     let mut cmd = Command::new("timeout");
     cmd.args(["--kill-after=1s", "4s", "secret-tool", action]);
     cmd
 }
 
-fn read_saved() -> Result<Credentials, &'static str> {
+#[cfg(target_os = "linux")]
+fn read_saved(_config: &Path) -> Result<Credentials, &'static str> {
     let out = keyring("lookup")
         .args(KEY_ATTRS)
         .stderr(Stdio::null())
@@ -115,6 +145,7 @@ fn read_saved() -> Result<Credentials, &'static str> {
     serde_json::from_slice(&out.stdout).map_err(|_| "Saved login unavailable; sign in again")
 }
 
+#[cfg(target_os = "linux")]
 fn save(credentials: &Credentials, config: &Path) -> bool {
     let Ok(data) = serde_json::to_vec(credentials) else {
         return false;
@@ -139,6 +170,179 @@ fn save(credentials: &Credentials, config: &Path) -> bool {
     wrote && success && File::create(config.join(MARKER)).is_ok()
 }
 
+#[cfg(target_os = "macos")]
+fn read_saved(_config: &Path) -> Result<Credentials, &'static str> {
+    // The login keychain stores the JSON under service "Volna Soulseek"
+    // and account "volna"; `-w` prints only the secret value.
+    let out = Command::new("security")
+        .args([
+            "find-generic-password",
+            "-s",
+            "Volna Soulseek",
+            "-a",
+            "volna",
+            "-w",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|_| "Could not open the system keychain; sign in again")?;
+    if !out.status.success() || out.stdout.len() > 4096 {
+        return Err("Saved login unavailable; sign in again");
+    }
+    serde_json::from_slice(&out.stdout).map_err(|_| "Saved login unavailable; sign in again")
+}
+
+#[cfg(target_os = "macos")]
+fn save(credentials: &Credentials, config: &Path) -> bool {
+    let Ok(secret) = serde_json::to_string(credentials) else {
+        return false;
+    };
+    // Note: `security add-generic-password` takes the secret via argv, so a
+    // local observer with `ps` access could glimpse it for a moment; the
+    // keychain itself stores it encrypted for the current user.
+    let Ok(mut child) = Command::new("security")
+        .args([
+            "add-generic-password",
+            "-U",
+            "-s",
+            "Volna Soulseek",
+            "-a",
+            "volna",
+            "-w",
+        ])
+        .arg(secret)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let success = child.wait().is_ok_and(|status| status.success());
+    success && File::create(config.join(MARKER)).is_ok()
+}
+
+#[cfg(windows)]
+mod dpapi {
+    // DPAPI (CryptProtectData/CryptUnprotectData) binds the saved secret to
+    // the current Windows user account. UI_FORBIDDEN keeps a locked session
+    // from popping a credential prompt. The API allocates the output with
+    // LocalAlloc, so it must be released with LocalFree.
+    use std::ptr;
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    unsafe extern "system" {
+        fn CryptProtectData(
+            data_in: *mut DataBlob,
+            descr: *const u16,
+            entropy: *mut DataBlob,
+            reserved: *mut std::ffi::c_void,
+            prompt: *mut std::ffi::c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            data_in: *mut DataBlob,
+            descr_out: *mut *mut u16,
+            entropy: *mut DataBlob,
+            reserved: *mut std::ffi::c_void,
+            prompt: *mut std::ffi::c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+
+    pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
+        let mut input = DataBlob {
+            cb_data: data.len() as u32,
+            pb_data: data.as_ptr() as *mut u8,
+        };
+        let mut output = DataBlob::default();
+        let ok = unsafe {
+            CryptProtectData(
+                &mut input,
+                ptr::null(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let bytes =
+            unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) }.to_vec();
+        unsafe { LocalFree(output.pb_data as *mut std::ffi::c_void) };
+        Some(bytes)
+    }
+
+    pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+        let mut input = DataBlob {
+            cb_data: data.len() as u32,
+            pb_data: data.as_ptr() as *mut u8,
+        };
+        let mut output = DataBlob::default();
+        let ok = unsafe {
+            CryptUnprotectData(
+                &mut input,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let bytes =
+            unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) }.to_vec();
+        unsafe { LocalFree(output.pb_data as *mut std::ffi::c_void) };
+        Some(bytes)
+    }
+}
+
+#[cfg(windows)]
+fn read_saved(config: &Path) -> Result<Credentials, &'static str> {
+    let encrypted =
+        fs::read(config.join(SAVED_FILE)).map_err(|_| "Saved login unavailable; sign in again")?;
+    if encrypted.len() > 64 * 1024 {
+        return Err("Saved login unavailable; sign in again");
+    }
+    let data = dpapi::unprotect(&encrypted).ok_or("Saved login unavailable; sign in again")?;
+    serde_json::from_slice(&data).map_err(|_| "Saved login unavailable; sign in again")
+}
+
+#[cfg(windows)]
+fn save(credentials: &Credentials, config: &Path) -> bool {
+    let Ok(data) = serde_json::to_vec(credentials) else {
+        return false;
+    };
+    let Some(encrypted) = dpapi::protect(&data) else {
+        return false;
+    };
+    fs::write(config.join(SAVED_FILE), encrypted).is_ok()
+        && File::create(config.join(MARKER)).is_ok()
+}
+
 pub type LoginResult = Result<(Session, bool), &'static str>;
 
 pub fn connect(
@@ -151,18 +355,12 @@ pub fn connect(
 ) -> LoginResult {
     let exe = match backend() {
         Some(exe) => exe,
-        None if cfg!(target_os = "linux") => return Err("Bundled Soulseek client not found"),
-        None => {
-            return Err(
-                "Managed Soulseek is Linux-only. Install slskd yourself, then set \
-                 VOLNA_SLSKD_API_KEY or save its API key to slskd.key (see README)",
-            );
-        }
+        None => return Err("Bundled Soulseek client not found"),
     };
     let from_keyring = credentials.is_none();
     let credentials = match credentials.take() {
         Some(credentials) => credentials,
-        None => read_saved()?,
+        None => read_saved(config)?,
     };
     if cancelled.load(Ordering::Acquire) {
         return Err("Sign-in cancelled");
@@ -199,13 +397,33 @@ pub fn connect(
     fs::create_dir_all(&incomplete).map_err(|_| "Could not prepare the download folder")?;
     // The full client runs unchanged, but never sees the user's other slskd
     // config or music paths. Only synthetic startup keys are used for HTTP.
-    let mut cmd = Command::new("/usr/bin/setpriv");
-    cmd.args(["--no-new-privs", "--pdeathsig", "KILL", "--"])
-        .arg(exe)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", &runtime)
-        .env("SLSKD_APP_DIR", &runtime)
+    // Linux runs the child under setpriv with a cleared environment; macOS
+    // and Windows inherit the user's environment (Windows .NET needs
+    // SystemRoot) and hide the console window.
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut cmd = Command::new("/usr/bin/setpriv");
+        cmd.args(["--no-new-privs", "--pdeathsig", "KILL", "--"])
+            .arg(exe)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &runtime);
+        cmd
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut cmd = Command::new(&exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: slskd must not pop a console next to Volna.
+        cmd.creation_flags(0x0800_0000);
+    }
+    #[cfg(windows)]
+    cmd.env(
+        "SystemRoot",
+        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from("C:\\Windows")),
+    );
+    cmd.env("SLSKD_APP_DIR", &runtime)
         .env("DOTNET_BUNDLE_EXTRACT_BASE_DIR", extract)
         .env("SLSKD_HTTP_IP_ADDRESS", "127.0.0.1")
         .env("SLSKD_HTTP_PORT", port.to_string())
@@ -276,5 +494,35 @@ impl Session {
     /// with external-mode requests.
     pub fn endpoint(&self) -> (u16, String) {
         (self.port, self.key.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_hex_is_64_lowercase_hex_chars() {
+        let value = random_hex().expect("entropy source");
+        assert_eq!(value.len(), 64);
+        assert!(
+            value
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+        // Two draws must not collide.
+        assert_ne!(value, random_hex().expect("entropy source"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn saved_login_marker_lives_in_the_config_dir() {
+        let dir =
+            std::env::temp_dir().join(format!("volna-managed-test-{}", random_hex().unwrap()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!has_saved(&dir));
+        File::create(dir.join(MARKER)).unwrap();
+        assert!(has_saved(&dir));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
