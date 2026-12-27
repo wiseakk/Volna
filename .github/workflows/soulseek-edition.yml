@@ -1,0 +1,276 @@
+name: Soulseek edition
+
+on:
+  push:
+    branches: [soulseek-editions]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EDITION_VERSION: 0.3.0-soulseek.1
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+            archive: zip
+            slskd_zip: slskd-0.26.2-win-x64.zip
+            slskd_sha256: ffe186ecbedce15bf19b6a690c6213c669f34acc793ef53aa92390a5cd9c48f0
+          - os: macos-15-intel
+            platform: macos-x86_64
+            archive: tar.gz
+            slskd_zip: slskd-0.26.2-osx-x64.zip
+            slskd_sha256: 1df5c0cbe3b44dd6fae78f2461b5dd3353930a3c5b4128a8309d63b6bd435d95
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests (Soulseek edition)
+        run: cargo test --release --features soulseek-edition --locked
+      - name: Build
+        run: cargo build --release --features soulseek-edition --locked
+      - name: Download bundled slskd
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL -o slskd.zip \
+            "https://github.com/slskd/slskd/releases/download/0.26.2/${{ matrix.slskd_zip }}"
+      - name: Verify slskd digest
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hash = (Get-FileHash slskd.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '${{ matrix.slskd_sha256 }}') {
+            throw "slskd digest mismatch: $hash"
+          }
+          Expand-Archive slskd.zip -DestinationPath slskd-unpacked
+      - name: Verify slskd digest
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '${{ matrix.slskd_sha256 }}  slskd.zip' | shasum -a 256 -c
+          unzip -q slskd.zip -d slskd-unpacked
+      - name: Synthetic slskd start/stop smoke (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = Join-Path $env:RUNNER_TEMP 'slskd-smoke'
+          New-Item -ItemType Directory "$runtime/downloads/incomplete", "$runtime/dotnet" -Force | Out-Null
+          $env:SLSKD_APP_DIR = $runtime
+          $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = "$runtime/dotnet"
+          $env:SLSKD_HTTP_IP_ADDRESS = '127.0.0.1'
+          $env:SLSKD_HTTP_PORT = '5061'
+          $env:SLSKD_SLSK_LISTEN_IP_ADDRESS = '127.0.0.1'
+          $env:SLSKD_SLSK_LISTEN_PORT = '5062'
+          $env:SLSKD_SLSK_DNET_NO_CHILDREN = 'true'
+          $env:SLSKD_NO_HTTPS = 'true'
+          $env:SLSKD_NO_CONFIG_WATCH = 'true'
+          $env:SLSKD_NO_VERSION_CHECK = 'true'
+          $env:SLSKD_DOWNLOADS_DIR = "$runtime/downloads"
+          $env:SLSKD_INCOMPLETE_DIR = "$runtime/downloads/incomplete"
+          $env:SLSKD_USERNAME = 'volna-local'
+          $env:SLSKD_PASSWORD = 'synthetic-web-password'
+          $key = 'role=Administrator;cidr=127.0.0.1/32;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+          $env:SLSKD_API_KEY = $key
+          $env:SLSKD_SLSK_USERNAME = 'synthetic-user'
+          $env:SLSKD_SLSK_PASSWORD = 'synthetic-password'
+          $proc = Start-Process -FilePath "$PWD/slskd-unpacked/slskd.exe" -PassThru
+          $ok = $false
+          $deadline = (Get-Date).AddSeconds(180)
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 3
+            try {
+              $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 `
+                -Uri 'http://127.0.0.1:5061/api/v0/server' -Headers @{ 'X-API-Key' = $key }
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch { }
+            if ($proc.HasExited) { throw "slskd exited early with code $($proc.ExitCode)" }
+          }
+          if (-not $ok) { throw 'slskd API did not answer in time' }
+          $code = 0
+          try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:5061/api/v0/server' | Out-Null }
+          catch { $code = $_.Exception.Response.StatusCode.value__ }
+          if ($code -ne 401) { throw "Expected 401 without the API key, got $code" }
+          $listener = Get-NetTCPConnection -LocalPort 5061 -State Listen
+          if ($listener.LocalAddress -notcontains '127.0.0.1') {
+            throw "slskd listens on $($listener.LocalAddress -join ',') instead of loopback"
+          }
+          Stop-Process -Id $proc.Id -Force
+          if (-not $proc.WaitForExit(30000)) { throw 'slskd did not stop' }
+          Write-Host 'Synthetic slskd start/stop smoke: PASS'
+      - name: Synthetic slskd start/stop smoke (macOS)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/slskd-smoke"
+          mkdir -p "$runtime/downloads/incomplete" "$runtime/dotnet"
+          export SLSKD_APP_DIR="$runtime"
+          export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$runtime/dotnet"
+          export SLSKD_HTTP_IP_ADDRESS=127.0.0.1
+          export SLSKD_HTTP_PORT=5061
+          export SLSKD_SLSK_LISTEN_IP_ADDRESS=127.0.0.1
+          export SLSKD_SLSK_LISTEN_PORT=5062
+          export SLSKD_SLSK_DNET_NO_CHILDREN=true
+          export SLSKD_NO_HTTPS=true
+          export SLSKD_NO_CONFIG_WATCH=true
+          export SLSKD_NO_VERSION_CHECK=true
+          export SLSKD_DOWNLOADS_DIR="$runtime/downloads"
+          export SLSKD_INCOMPLETE_DIR="$runtime/downloads/incomplete"
+          export SLSKD_USERNAME=volna-local
+          export SLSKD_PASSWORD=synthetic-web-password
+          export SLSKD_API_KEY='role=Administrator;cidr=127.0.0.1/32;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+          export SLSKD_SLSK_USERNAME=synthetic-user
+          export SLSKD_SLSK_PASSWORD=synthetic-password
+          ./slskd-unpacked/slskd &
+          pid=$!
+          deadline=$((SECONDS + 180))
+          ok=0
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-Key: $SLSKD_API_KEY" \
+              http://127.0.0.1:5061/api/v0/server || true)
+            if [ "$code" = "200" ]; then ok=1; break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+              wait "$pid" || true
+              echo 'slskd exited early' >&2
+              exit 1
+            fi
+            sleep 3
+          done
+          if [ "$ok" != "1" ]; then kill "$pid" 2>/dev/null || true; exit 1; fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5061/api/v0/server || true)
+          if [ "$code" != "401" ]; then
+            echo "Expected 401 without the API key, got $code" >&2
+            kill "$pid" 2>/dev/null || true
+            exit 1
+          fi
+          listen=$(lsof -nP -iTCP:5061 -sTCP:LISTEN)
+          if ! echo "$listen" | grep -q '127.0.0.1:5061'; then
+            echo "slskd does not listen loopback-only: $listen" >&2
+            kill "$pid" 2>/dev/null || true
+            exit 1
+          fi
+          kill "$pid"
+          wait "$pid" 2>/dev/null || true
+          echo 'Synthetic slskd start/stop smoke: PASS'
+      - name: Stage archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = "Volna-$env:EDITION_VERSION-${{ matrix.platform }}"
+          New-Item -ItemType Directory "$stage", "$stage/docs", "$stage/volna-slskd" | Out-Null
+          Copy-Item target/release/volna.exe "$stage/volna.exe"
+          Copy-Item slskd-unpacked/* "$stage/volna-slskd/" -Recurse
+          Copy-Item README.md, THIRD_PARTY_NOTICES.md, SLSKD-NOTICE.md, `
+            README-SOULSEEK-RU.txt $stage
+          Copy-Item docs/volna-mark.svg "$stage/volna.svg"
+          Copy-Item docs/index.html, docs/volna-mark.svg, docs/volna-library.png, `
+            docs/volna-focus.png, docs/volna-crate-mix.png "$stage/docs/"
+          Copy-Item -Recurse third_party_licenses "$stage/"
+          Push-Location $stage
+          try {
+            $lines = foreach ($f in 'volna.exe', 'volna-slskd/slskd.exe', 'README.md', `
+              'README-SOULSEEK-RU.txt', 'SLSKD-NOTICE.md', 'THIRD_PARTY_NOTICES.md') {
+              $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+              "$h  $f"
+            }
+            $lines | Set-Content SHA256SUMS.txt
+          } finally { Pop-Location }
+          Compress-Archive -Path $stage -DestinationPath "$stage.zip"
+          $hash = (Get-FileHash "$stage.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $stage.zip" | Set-Content -NoNewline "$stage.zip.sha256"
+      - name: Stage archive (macOS)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="Volna-$EDITION_VERSION-${{ matrix.platform }}"
+          mkdir -p "$stage/docs" "$stage/volna-slskd"
+          cp target/release/volna "$stage/volna"
+          cp -r slskd-unpacked/. "$stage/volna-slskd/"
+          cp README.md THIRD_PARTY_NOTICES.md SLSKD-NOTICE.md README-SOULSEEK-RU.txt "$stage/"
+          cp docs/volna-mark.svg "$stage/volna.svg"
+          cp docs/index.html docs/volna-mark.svg docs/volna-library.png \
+            docs/volna-focus.png docs/volna-crate-mix.png "$stage/docs/"
+          cp -r third_party_licenses "$stage/"
+          chmod +x "$stage/volna" "$stage/volna-slskd/slskd"
+          ( cd "$stage" && shasum -a 256 volna volna-slskd/slskd README.md \
+            README-SOULSEEK-RU.txt SLSKD-NOTICE.md THIRD_PARTY_NOTICES.md > SHA256SUMS.txt )
+          tar -czf "$stage.tar.gz" "$stage"
+          shasum -a 256 "$stage.tar.gz" > "$stage.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Volna-soulseek-${{ matrix.platform }}
+          path: |
+            Volna-*.${{ matrix.archive }}
+            Volna-*.${{ matrix.archive }}.sha256
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Volna-soulseek-*
+          merge-multiple: true
+      - name: Collect checksums
+        run: |
+          set -euo pipefail
+          cat Volna-*windows*.sha256 > SHA256SUMS.windows.txt
+          cat Volna-*macos*.sha256 > SHA256SUMS.macos.txt
+          cat SHA256SUMS.windows.txt SHA256SUMS.macos.txt
+      - name: Publish prereleases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ver="$EDITION_VERSION"
+          # Deliberate tags: they must not start with "v", or the Release
+          # workflow (tags: v*) would fire and publish an unrequested build.
+          gh release create "volna-$ver-windows" \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Volna $ver (Windows x64, bundled slskd)" \
+            --notes "$(cat <<'NOTES'
+          Prerelease of Volna 0.3.0 with the official, unmodified slskd 0.26.2 bundled — Soulseek works out of the box.
+
+          - F6 → Soulseek login starts the bundled client on 127.0.0.1 automatically: no separate slskd install, no API key entry.
+          - Credentials are stored with Windows DPAPI, the API key is temporary and loopback-only, nothing is shared by default, and the child process stops when Volna exits. An external slskd (`slskd.key` / `VOLNA_SLSKD_API_KEY`) still works.
+          - Yandex Music paths (token-extraction CLI, Ctrl+W downloads) are disabled in this edition by design; local Luna import (Ctrl+D), export of local files (Ctrl+E), search (F7), library and playback are unchanged.
+          - Bundled slskd is AGPL-3.0; see SLSKD-NOTICE.md inside the archive.
+          - Binaries are unsigned: SmartScreen may warn ("More info" → "Run anyway").
+          - Verified on GitHub's Windows x64 runners (build, unit tests, synthetic slskd start/stop); NOT tested on physical Windows hardware.
+          NOTES
+          )" \
+            "Volna-$ver-windows-x86_64.zip" \
+            SHA256SUMS.windows.txt
+          gh release create "volna-$ver-macos" \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Volna $ver (macOS Intel x64, bundled slskd)" \
+            --notes "$(cat <<'NOTES'
+          Prerelease of Volna 0.3.0 with the official, unmodified slskd 0.26.2 bundled — Soulseek works out of the box.
+
+          - F6 → Soulseek login starts the bundled client on 127.0.0.1 automatically: no separate slskd install, no API key entry.
+          - Credentials are stored in the macOS keychain, the API key is temporary and loopback-only, nothing is shared by default, and the child process stops when Volna exits. An external slskd (`slskd.key` / `VOLNA_SLSKD_API_KEY`) still works.
+          - Yandex Music paths (token-extraction CLI, Ctrl+W downloads) are disabled in this edition by design; local Luna import (Ctrl+D), export of local files (Ctrl+E), search (F7), library and playback are unchanged.
+          - Bundled slskd is AGPL-3.0; see SLSKD-NOTICE.md inside the archive.
+          - Binaries are unsigned and un-notarized: Gatekeeper may block first launch (right-click → Open, or clear the quarantine xattr as described in README-SOULSEEK-RU.txt).
+          - Verified on GitHub's macOS Intel runners (build, unit tests, synthetic slskd start/stop); NOT tested on physical Mac hardware.
+          NOTES
+          )" \
+            "Volna-$ver-macos-x86_64.tar.gz" \
+            SHA256SUMS.macos.txt
