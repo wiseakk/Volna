@@ -1,807 +1,142 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Volna — музыкальный плеер, который живёт в терминале</title>
-<meta name="description" content="Volna: музыкальный плеер для Linux в терминале. Локальная библиотека, Focus с обложками и текстами, живой визуализатор, каталог Яндекс Музыки с загрузками и экспериментальный Soulseek.">
-<meta name="theme-color" content="#0b0f1c">
-<meta property="og:title" content="Volna — музыкальный плеер в терминале">
-<meta property="og:description" content="Локальная библиотека, Focus, визуализатор, загрузки из каталога Яндекс Музыки и Soulseek. Linux x86_64.">
-<meta property="og:image" content="https://wiseakk.github.io/Volna/volna-library.png">
+<title>Volna — твоя музыка в терминале Linux</title>
+<meta name="description" content="Volna — плеер для локальной музыки в терминале Linux. Библиотека, очередь, обложки, синхронные тексты и визуализатор.">
+<meta name="theme-color" content="#f5f0e5">
+<link rel="canonical" href="https://wiseakk.github.io/Volna/">
+<link rel="icon" href="./volna-mark.svg" type="image/svg+xml">
+<meta property="og:title" content="Volna — твоя музыка в терминале Linux">
+<meta property="og:description" content="Папка с треками, терминал и Volna. Без аккаунта.">
+<meta property="og:type" content="website">
 <style>
-  :root {
-    --bg: #0b0f1c;
-    --panel: #12172a;
-    --border: #394361;
-    --text: #e6edf3;
-    --muted: #9aa7c7;
-    --mint: #92eacb;
-    --blue: #698cfa;
-    --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    overflow-x: hidden;
-  }
-  a { color: var(--mint); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
-
-  /* ambient background: drifting glows + 3d wave field + dust + vignette + grain */
-  .bg-glow { position: fixed; inset: 0; z-index: -4; pointer-events: none; overflow: hidden;
-    transition: transform 1.1s ease-out; }
-  .bg-glow .glow {
-    position: absolute; border-radius: 50%; filter: blur(110px); opacity: .16;
-    animation: glow-drift 38s ease-in-out infinite alternate;
-  }
-  .glow.g1 { width: 720px; height: 720px; background: #698cfa; top: -14%; left: -12%; }
-  .glow.g2 { width: 640px; height: 640px; background: #92eacb; bottom: -20%; right: -10%; animation-delay: -13s; }
-  .glow.g3 { width: 540px; height: 540px; background: #7a5fd0; top: 36%; left: 52%; animation-delay: -26s; }
-  @keyframes glow-drift {
-    from { transform: translate(0, 0) scale(1); }
-    to { transform: translate(70px, -50px) scale(1.18); }
-  }
-  #bgwaves { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -3; pointer-events: none; }
-  #dust { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; pointer-events: none; }
-  .vignette {
-    position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    background:
-      radial-gradient(135% 105% at 50% 0%, transparent 50%, rgb(4 7 14 / .62) 100%),
-      linear-gradient(180deg, transparent 62%, rgb(4 7 14 / .38));
-  }
-  body::after {
-    content: ""; position: fixed; inset: 0; z-index: 60; pointer-events: none; opacity: .05;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
-  }
-
-  /* scroll progress */
-  #progress {
-    position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 30;
-    background: linear-gradient(90deg, var(--mint), var(--blue));
-    transform-origin: left; transform: scaleX(0);
-  }
-
-  header {
-    position: sticky; top: 0; z-index: 20;
-    background: color-mix(in srgb, var(--bg) 85%, transparent);
-    backdrop-filter: blur(10px);
-    border-bottom: 1px solid var(--border);
-  }
-  .nav { display: flex; align-items: center; gap: 20px; padding: 12px 0; }
-  .nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); }
-  .nav .brand:hover { text-decoration: none; }
-  .nav .brand img { width: 30px; height: 30px; border-radius: 8px; transition: transform .4s; }
-  .nav .brand:hover img { transform: rotate(-8deg) scale(1.08); }
-  .nav nav { margin-left: auto; display: flex; gap: 18px; font-size: 15px; }
-  .nav nav a { color: var(--muted); position: relative; }
-  .nav nav a::after {
-    content: ""; position: absolute; left: 0; bottom: -4px; width: 100%; height: 2px;
-    background: linear-gradient(90deg, var(--mint), var(--blue));
-    transform: scaleX(0); transform-origin: left; transition: transform .25s;
-  }
-  .nav nav a:hover { color: var(--text); text-decoration: none; }
-  .nav nav a:hover::after { transform: scaleX(1); }
-
-  /* hero */
-  .hero { position: relative; padding: 84px 0 30px; text-align: center; }
-  .hero h1 {
-    margin: 0 0 8px; font-size: 56px; letter-spacing: -1px;
-    background: linear-gradient(90deg, var(--mint), var(--blue), var(--mint));
-    background-size: 220% 100%;
-    animation: shine 7s linear infinite;
-    -webkit-background-clip: text; background-clip: text; color: transparent;
-  }
-  @keyframes shine { to { background-position: 220% 0; } }
-  .hero .tagline { font-size: 21px; margin: 0 0 6px; }
-  .hero .sub { color: var(--muted); max-width: 640px; margin: 0 auto 28px; }
-  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-bottom: 10px; }
-  .btn {
-    display: inline-block; padding: 11px 22px; border-radius: 10px;
-    font-weight: 600; font-size: 15px; transition: box-shadow .25s, transform .25s, border-color .25s, color .25s;
-  }
-  .btn:hover { text-decoration: none; transform: translateY(-2px); }
-  .btn.primary { background: linear-gradient(90deg, var(--mint), var(--blue)); color: #0b0f1c; }
-  .btn.primary:hover { box-shadow: 0 6px 30px rgb(146 234 203 / .35); }
-  .btn.ghost { border: 1px solid var(--border); color: var(--text); }
-  .btn.ghost:hover { border-color: var(--mint); color: var(--mint); }
-
-  /* equalizer */
-  .eq { display: flex; gap: 4px; align-items: flex-end; }
-  .eq.strip { height: 64px; max-width: 880px; margin: 54px auto; padding: 0 8px;
-    -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
-    mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
-  }
-  .eq span {
-    flex: 1; height: 62%; border-radius: 2px 2px 0 0; transform-origin: bottom;
-    background: linear-gradient(to top, var(--blue), var(--mint));
-    animation: bounce 1s ease-in-out infinite alternate;
-  }
-  @keyframes bounce { from { transform: scaleY(.22); } to { transform: scaleY(1); } }
-
-  /* real screenshots, clickable to zoom */
-  .shot { max-width: 860px; margin: 26px auto 36px; }
-  .shot img {
-    display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--border);
-    box-shadow: 0 30px 70px rgb(0 0 0 / .5), 0 0 46px rgb(105 140 250 / .10);
-    transition: transform .18s ease-out, border-color .25s, box-shadow .25s;
-    cursor: zoom-in;
-  }
-  .shot img:hover {
-    border-color: #5a6b96;
-    box-shadow: 0 34px 80px rgb(0 0 0 / .55), 0 0 60px rgb(146 234 203 / .14);
-  }
-  .shot img:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
-  .shot figcaption { margin-top: 10px; font-size: 13px; color: var(--muted); text-align: center; }
-  .shot-row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; max-width: 860px; margin: 0 auto 36px; }
-  .shot-row .shot { margin: 0; max-width: none; }
-  .zoom-hint { margin: -18px auto 30px; max-width: 860px; text-align: center;
-    font-size: 12.5px; color: var(--muted); opacity: .75; }
-
-  /* lightbox */
-  .lightbox {
-    position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center;
-    background: rgb(4 6 12 / .86); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
-    opacity: 0; visibility: hidden; transition: opacity .25s ease, visibility .25s ease;
-  }
-  .lightbox.open { opacity: 1; visibility: visible; }
-  .lightbox figure { margin: 0; max-width: 94vw; text-align: center; }
-  .lightbox img {
-    display: inline-block; max-width: min(94vw, 1680px); max-height: 82vh; width: auto; height: auto;
-    border-radius: 10px; border: 1px solid var(--border);
-    box-shadow: 0 44px 130px rgb(0 0 0 / .65);
-  }
-  .lightbox figcaption { margin-top: 14px; font-size: 14px; color: var(--muted); }
-  .lb-btn {
-    position: absolute; cursor: pointer; border: 1px solid var(--border); border-radius: 10px;
-    background: rgb(18 23 42 / .85); color: var(--text); font: 22px/1 system-ui, sans-serif;
-    width: 46px; height: 46px; display: flex; align-items: center; justify-content: center;
-    transition: border-color .2s, color .2s;
-  }
-  .lb-btn:hover { border-color: var(--mint); color: var(--mint); }
-  .lb-btn:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
-  .lb-close { top: 16px; right: 18px; font-size: 26px; }
-  .lb-prev { left: 14px; top: 50%; transform: translateY(-50%); }
-  .lb-next { right: 14px; top: 50%; transform: translateY(-50%); }
-
-  /* sections */
-  section { padding: 40px 0 8px; }
-  h2 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.5px; }
-  .lede { color: var(--muted); margin: 0 0 28px; max-width: 680px; }
-
-  .reveal { opacity: 0; transform: translateY(20px); transition: opacity .6s ease, transform .6s ease; }
-  .reveal.visible { opacity: 1; transform: none; }
-
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
-  .card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-    padding: 20px 22px; transition: transform .25s, border-color .25s, box-shadow .25s;
-  }
-  .card:hover {
-    transform: translateY(-5px); border-color: #5a6b96;
-    box-shadow: 0 16px 36px rgb(0 0 0 / .38), 0 0 0 1px rgb(146 234 203 / .12);
-  }
-  .card h3 { margin: 0 0 8px; font-size: 17px; }
-  .card h3 .key { font-family: var(--mono); font-size: 13px; color: var(--mint); transition: text-shadow .25s; }
-  .card:hover h3 .key { text-shadow: 0 0 12px rgb(146 234 203 / .6); }
-  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
-  .card .tag {
-    display: inline-block; margin-top: 12px; font-size: 12px; font-family: var(--mono);
-    color: var(--blue); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px;
-  }
-
-  /* gallery */
-  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; perspective: 900px; align-items: start; }
-  .g-card { margin: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
-    transition: transform .3s, box-shadow .3s; transform-style: preserve-3d; }
-  .g-card:hover { transform: translateY(-6px) scale(1.012); box-shadow: 0 20px 44px rgb(0 0 0 / .45); }
-  .g-card img { display: block; width: 100%; height: auto; cursor: zoom-in; }
-  .g-card figcaption { padding: 10px 14px; font-size: 13.5px; color: var(--muted); }
-
-  /* steps */
-  .steps { counter-reset: step; list-style: none; padding: 0; margin: 0 0 8px; }
-  .steps li { counter-increment: step; margin: 0 0 16px; padding-left: 40px; position: relative; }
-  .steps li::before {
-    content: counter(step); position: absolute; left: 0; top: 1px;
-    width: 26px; height: 26px; border-radius: 50%; text-align: center; line-height: 26px;
-    font-family: var(--mono); font-size: 14px; color: #0b0f1c;
-    background: linear-gradient(135deg, var(--mint), var(--blue));
-  }
-  .code { position: relative; }
-  pre {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-    padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13.5px;
-    color: var(--text); margin: 8px 0 0;
-  }
-  .copy {
-    position: absolute; top: 8px; right: 8px; padding: 3px 10px; cursor: pointer;
-    font-family: var(--mono); font-size: 12px; color: var(--muted);
-    background: #0d1220; border: 1px solid var(--border); border-radius: 6px;
-    transition: color .2s, border-color .2s;
-  }
-  .copy:hover { color: var(--mint); border-color: var(--mint); }
-
-  .req { color: var(--muted); font-size: 14px; margin-top: 18px; }
-  .req code { font-family: var(--mono); color: var(--text); }
-
-  footer { margin-top: 56px; border-top: 1px solid var(--border); }
-  .foot-inner { padding: 24px 0 40px; color: var(--muted); font-size: 14px; display: flex; gap: 18px; flex-wrap: wrap; }
-  .foot-inner a { color: var(--muted); }
-  .foot-inner a:hover { color: var(--text); }
-
-  @media (max-width: 640px) {
-    .hero h1 { font-size: 40px; }
-    .hero .tagline { font-size: 18px; }
-    .nav nav { display: none; }
-    .shot-row { grid-template-columns: 1fr; }
-    .lb-btn { width: 40px; height: 40px; }
-    .lb-prev { left: 6px; }
-    .lb-next { right: 6px; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    *, *::before, *::after { animation: none !important; transition: none !important; }
-    .reveal { opacity: 1; transform: none; }
-    .eq span { height: 55%; }
-  }
+:root{color-scheme:light;--paper:#f5f0e5;--ink:#221e1a;--dull:#5e554a;--rust:#a7331c;--line:#c8bfb0;--soft:#ece3d4;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman",serif}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.5 system-ui,sans-serif}button,a{-webkit-tap-highlight-color:transparent}a{color:inherit;text-underline-offset:.2em}a:hover{color:var(--rust)}button{font:inherit;cursor:pointer}a:focus-visible,button:focus-visible{outline:2px solid #c44829;outline-offset:4px}img,svg{display:block;max-width:100%}h1,h2,h3,p{margin:0}[hidden]{display:none!important}.wrap{width:min(1280px,100% - 96px);margin-inline:auto}.label{font:600 .73rem/1.45 var(--mono);letter-spacing:.085em;text-transform:uppercase}.skip{position:absolute;z-index:5;top:8px;left:8px;background:var(--paper);padding:10px;transform:translateY(-160%)}.skip:focus{transform:none}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);min-height:74px}.brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;font-size:1.26rem;font-weight:780;letter-spacing:-.06em}.brand svg{width:28px;color:var(--rust)}.nav{display:flex;flex-wrap:wrap;align-items:center;gap:12px 26px}.nav a{text-decoration:none;font-size:.87rem;font-weight:630}.nav a:hover{text-decoration:underline}
+.hero{padding-block:58px 66px;display:grid;grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr);gap:clamp(28px,5vw,86px);align-items:center}.hero-copy>.label{color:var(--rust);margin-bottom:20px}.hero h1{font:normal clamp(3rem,5.5vw,6.45rem)/.98 var(--serif);letter-spacing:-.067em;text-wrap:balance}.hero h1 em{color:var(--rust);font-weight:normal}.lede{max-width:37ch;margin-top:24px;color:var(--dull);font-size:clamp(1rem,1.4vw,1.2rem)}.actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;margin-top:27px}.cta{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:10px 19px;background:var(--ink);color:var(--paper);text-decoration:none;font-weight:650;font-size:.9rem}.cta:hover{background:var(--rust);color:white}.minor{font-size:.9rem;font-weight:650}.system{color:var(--dull);margin-top:15px;letter-spacing:0;text-transform:none}
+.demo{margin:0;min-width:0}.demo-head{display:flex;gap:12px;justify-content:space-between;color:var(--dull);margin-bottom:10px}.terminal{--glow:#f6ab7f;background:#1f201f;color:#f7f1e7;border:1px solid #252520;box-shadow:8px 8px 0 #e0d4c2;border-radius:12px;overflow:hidden;font-family:var(--mono)}.chrome{display:flex;gap:8px;justify-content:space-between;align-items:center;background:#2c2d2a;color:#ddd5c8;padding:10px 12px;font-size:.69rem;border-bottom:1px solid #45453e}.lights{display:flex;gap:4px;flex-shrink:0}.lights i{width:6px;height:6px;border-radius:50%;background:#cbb49f}.lights i:first-child{background:#e18b70}.modes{display:flex;flex-wrap:wrap;gap:4px;padding:9px 10px 0}.modes button{min-height:38px;border:1px solid transparent;background:transparent;color:#ddd5c8;padding:3px 9px;border-radius:4px;font:inherit;font-size:.74rem}.modes button[aria-pressed=true]{color:var(--glow);border-color:#6a655b;background:#2e2d27}.terminal button:focus-visible{outline-color:var(--glow);outline-offset:-2px}.view{padding:10px;min-height:262px;display:grid}.panel{min-width:0;border:1px solid #515049;border-radius:5px;padding:13px;font-size:.78rem}.paneltop{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;color:#c7c0b3;margin-bottom:14px}.paneltop b{color:#f7f1e7;font-weight:600}.panel ul{list-style:none;padding:0;margin:0}.track{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-height:47px;border:0;border-bottom:1px solid #494740;border-radius:2px;text-align:left;background:transparent;color:inherit;padding:5px 9px;font:inherit}.track:hover,.track[aria-pressed=true]{background:#373128}.track[aria-pressed=true]{color:var(--glow)}.track .num,.track small,.track .time{color:#c7c0b3;font-size:.7rem}.track small,.albums small{display:block}.albums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.albums button{min-width:0;padding:5px;border:1px solid #515049;border-radius:4px;background:#282824;color:inherit;font:inherit;text-align:left}.albums button:hover,.albums button[aria-pressed=true]{border-color:var(--glow)}.albums b{display:block;margin:5px 0 0}.albums small{color:#c7c0b3}.cover{display:block;aspect-ratio:1;border-radius:2px;background-color:#f1a277;background-image:repeating-radial-gradient(circle at 75% 15%,transparent 0 8px,#532319 9px 11px,transparent 12px 20px),linear-gradient(150deg,#ebbd80,#b74730);border:1px solid #0004}.cover.two{background:#a1bb8f repeating-linear-gradient(130deg,#28392e 0 3px,transparent 4px 11px,#506e52 12px 16px)}.cover.three{background:repeating-radial-gradient(ellipse at 70% 80%,#a9b5e0 0 6px,#33344b 7px 10px,#6e7ea5 11px 17px)}.focus-preview{display:grid;grid-template-columns:minmax(64px,.85fr) minmax(0,1fr);align-items:center;gap:16px}.focus-preview .cover{width:min(100%,152px)}.focus-text strong{font-size:clamp(.95rem,2vw,1.35rem);display:block;color:var(--glow)}.focus-text small{color:#c7c0b3}.wave{height:44px;width:100%;margin-top:8px;color:var(--glow)}.status{border-top:1px solid #45453e;display:grid;grid-template-columns:minmax(0,auto) minmax(24px,1fr) auto;align-items:center;gap:10px;padding:10px 13px;color:var(--glow);min-height:41px;font-size:.69rem}.status span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meter{height:3px;background:#686056}.meter::before{content:"";display:block;width:38%;height:100%;background:var(--glow)}.demo figcaption{color:var(--dull);font-size:.8rem;margin-top:17px}
+.ribbon{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block:1px solid var(--line)}.ribbon div{padding:14px 0;color:var(--dull)}.ribbon div+div{padding-inline:18px;border-left:1px solid var(--line)}.ribbon b{color:var(--rust);margin-right:9px}
+.section{padding-block:67px;border-bottom:1px solid var(--line)}.section h2{font:normal clamp(2.15rem,4vw,4.2rem)/1.04 var(--serif);letter-spacing:-.055em;max-width:18ch}.section .label{color:var(--rust);margin-bottom:12px}.features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:30px}.feature{border-top:1px solid var(--line);padding:17px 0}.feature h3{font-size:1.12rem;margin:10px 0 8px}.feature p,.install p{color:var(--dull)}kbd{display:inline-flex;border:1px solid #bfb2a0;border-bottom-width:2px;padding:1px 5px;background:#faf5eb;font:600 .77rem/1.45 var(--mono)}.install{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:38px}.install p{margin-top:16px;max-width:46ch}.command{background:var(--soft);border:1px solid var(--line);align-self:start;padding:17px;min-width:0}.command-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.command .label{margin:0}.copy{min-height:38px;border:1px solid #ab9b88;background:var(--paper);padding:4px 10px;font-size:.82rem;color:var(--ink)}.copy:hover{border-color:var(--rust)}pre{font: .85rem/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;margin:13px 0 0}.copy-status{font-size:.79rem;min-height:1.2em;margin-top:4px!important}.foot{padding-block:24px 30px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--dull);font-size:.84rem}
+@media(max-width:940px){.wrap{width:min(100% - 48px,1280px)}.hero{gap:26px}.hero h1{font-size:clamp(2.9rem,6.5vw,5.4rem)}}
+@media(max-width:740px){.hero,.install{grid-template-columns:1fr}.hero{padding-block:40px 42px}.hero h1{font-size:clamp(3.2rem,10vw,5rem);max-width:13ch}.features{gap:15px}.section{padding-block:46px}.demo{max-width:610px}.lede{margin-top:16px}}
+@media(max-width:500px){.wrap{width:calc(100% - 32px)}.top{align-items:flex-start;flex-direction:column;justify-content:center;padding-block:12px;gap:5px}.nav{gap:15px}.nav a{display:inline-flex;align-items:center;min-height:36px}.hero h1{font-size:clamp(2.8rem,10.5vw,3.8rem)}.features,.ribbon{grid-template-columns:1fr}.ribbon div+div{border-left:0;border-top:1px solid var(--line);padding-inline:0}.ribbon div{padding-block:8px}.demo-head{font-size:.63rem}.view{min-height:0}.panel{padding:9px}.track{gap:7px}.terminal{box-shadow:4px 4px 0 #e0d4c2}.section{padding-block:36px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
-<body>
-
-<div class="bg-glow" id="bgGlow" aria-hidden="true">
-  <div class="glow g1"></div>
-  <div class="glow g2"></div>
-  <div class="glow g3"></div>
-</div>
-<canvas id="bgwaves" aria-hidden="true"></canvas>
-<canvas id="dust" aria-hidden="true"></canvas>
-<div class="vignette" aria-hidden="true"></div>
-<div id="progress" aria-hidden="true"></div>
-
-<header>
-  <div class="wrap nav">
-    <a class="brand" href="#"><img src="volna-mark.svg" alt="">Volna</a>
-    <nav>
-      <a href="#features">Возможности</a>
-      <a href="#focus">Focus</a>
-      <a href="#gallery">Скриншоты</a>
-      <a href="#start">Запуск</a>
-      <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
-      <a href="https://github.com/wiseakk/Volna">GitHub</a>
-    </nav>
-  </div>
+<body id="top">
+<a class="skip" href="#content">К содержанию</a>
+<header class="wrap top">
+<a class="brand" href="#top" aria-label="Volna, наверх"><svg viewBox="0 0 32 24" fill="none" aria-hidden="true"><path d="M1 12h4l4-8 5 16 5-15 4 11 3-4h5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Volna</a>
+<nav class="nav" aria-label="Разделы"><a href="#demo">Демо</a><a href="#features">Возможности</a><a href="#install">Запуск</a><a href="https://github.com/wiseakk/Volna">GitHub</a></nav>
 </header>
-
-<div class="wrap">
-
-  <div class="hero">
-    <h1>Volna</h1>
-    <p class="tagline">Музыкальный плеер, который живёт в терминале</p>
-    <p class="sub">Дай ему папку с музыкой: Volna соберёт библиотеку, разложит её по альбомам и
-      исполнителям и запустит выбранный трек через mpv. Для библиотеки аккаунт, подписка и сервер
-      не нужны.</p>
-    <div class="cta">
-      <a class="btn primary" href="https://github.com/wiseakk/Volna/releases/latest">Скачать для Linux x86_64</a>
-      <a class="btn ghost" href="https://github.com/wiseakk/Volna#readme">Читать README</a>
-    </div>
-
-    <figure class="shot reveal">
-      <img src="volna-library.png" width="1600" height="900"
-        alt="Библиотека Volna в терминале: 3 847 треков, поиск и панель NOW PLAYING">
-      <figcaption>Настоящий кадр: библиотека Volna после индексации</figcaption>
-    </figure>
-    <p class="zoom-hint reveal">Нажми на любой скриншот, чтобы увеличить</p>
-  </div>
-
-  <div class="eq strip" aria-hidden="true"></div>
-
-  <section id="focus">
-    <h2 class="reveal">Focus</h2>
-    <p class="lede reveal">Экран окрашивается в цвета обложки: крупная обложка, текст с таймкодами
-      и живой визуализатор во всю ширину. Включается клавишей <b>f</b>, режим визуализатора
-      переключается клавишей <b>v</b>.</p>
-
-    <figure class="shot reveal">
-      <img src="volna-focus.png" width="1600" height="900" loading="lazy"
-        alt="Focus в действии: текст из LRCLIB, символьный визуализатор и палитра обложки">
-      <figcaption>Настоящий кадр: Just The Way You Are — Milky, Mall Grab · текст из LRCLIB · символьный визуализатор</figcaption>
-    </figure>
-
-    <div class="shot-row reveal">
-      <figure class="shot">
-        <img src="volna-focus-goddess.png" width="1600" height="900" loading="lazy"
-          alt="Focus с оранжевой палитрой обложки">
-        <figcaption>Палитра берётся из обложки: тёплый оранжевый</figcaption>
-      </figure>
-      <figure class="shot">
-        <img src="volna-focus-sunday.png" width="1600" height="900" loading="lazy"
-          alt="Focus с бирюзовой палитрой">
-        <figcaption>Бирюзовая палитра, текст с таймкодами</figcaption>
-      </figure>
-    </div>
-  </section>
-
-  <section id="features">
-    <h2 class="reveal">Что внутри</h2>
-    <p class="lede reveal">Ядро — локальная библиотека и быстрый плеер. Всё сетевое включается по
-      желанию и работает только по твоему действию.</p>
-    <div class="grid">
-      <div class="card reveal">
-        <h3>Библиотека и Focus <span class="key">f</span></h3>
-        <p>Альбомы, исполнители, треки, поиск, очередь и избранное. Focus показывает обложку,
-          текст с таймкодами и управление, окрашивая экран в цвета обложки.</p>
-      </div>
-      <div class="card reveal">
-        <h3>Живой визуализатор <span class="key">v</span></h3>
-        <p>Столбцы, цельная волна или движущиеся символы из звука выхода PipeWire-Pulse.
-          Работает поверх любого терминала с поддержкой Kitty Graphics Protocol.</p>
-      </div>
-      <div class="card reveal">
-        <h3>Crate Mix и Моя волна <span class="key">R · W</span></h3>
-        <p>Случайная подборка из всей библиотеки и рекомендации по звёздам. Полностью локально,
-          без сети и внешнего ИИ.</p>
-        <span class="tag">экспериментально</span>
-      </div>
-      <div class="card reveal">
-        <h3>Каталог Яндекс Музыки <span class="key">F7</span></h3>
-        <p>Поиск по названию или ссылке, сверка с библиотекой по тегам. <b>Ctrl+W</b> скачивает
-          трек в оригинальном FLAC: расшифровка на месте, теги как у Luna, проверка
-          <code>flac -t</code> перед публикацией.</p>
-        <span class="tag">нужен OAuth-токен</span>
-      </div>
-      <div class="card reveal">
-        <h3>Soulseek <span class="key">F6</span></h3>
-        <p>Поиск треков и альбомов через встроенный slskd, загрузка в папку библиотеки,
-          ход передачи в окне. API слушает только loopback.</p>
-        <span class="tag">экспериментально</span>
-      </div>
-      <div class="card reveal">
-        <h3>Обложки и тексты</h3>
-        <p>Локальные cover.jpg/png и .lrc/.txt рядом с треком или встроенные в теги.
-          Онлайн-поиск можно выключить одним переключателем.</p>
-      </div>
-    </div>
-  </section>
-
-  <section id="gallery">
-    <h2 class="reveal">Скриншоты</h2>
-    <p class="lede reveal">Настоящие кадры из терминала: Kitty с поддержкой Kitty Graphics Protocol.</p>
-    <div class="gallery">
-      <figure class="g-card reveal">
-        <img src="volna-library.png" alt="Библиотека Volna: список треков с обложками" loading="lazy">
-        <figcaption>Библиотека: 3 847 треков, поиск и панель NOW PLAYING</figcaption>
-      </figure>
-      <figure class="g-card reveal">
-        <img src="volna-tracks.png" alt="Список треков с колонками артиста и длительности" loading="lazy">
-        <figcaption>Треки: сортировка по дате, колонки артиста и длительности</figcaption>
-      </figure>
-      <figure class="g-card reveal">
-        <img src="volna-albums.png" alt="Сетка обложек альбомов" loading="lazy">
-        <figcaption>Альбомы: сетка обложек на 2 909 альбомов</figcaption>
-      </figure>
-      <figure class="g-card reveal">
-        <img src="volna-artist.png" alt="Вид артиста со списком треков" loading="lazy">
-        <figcaption>Артист: альбомы и треки исполнителя</figcaption>
-      </figure>
-      <figure class="g-card reveal">
-        <img src="volna-focus-goddess.png" alt="Focus с оранжевой палитрой обложки" loading="lazy">
-        <figcaption>Focus: палитра берётся из обложки трека</figcaption>
-      </figure>
-      <figure class="g-card reveal">
-        <img src="volna-focus-sunday.png" alt="Focus с бирюзовой палитрой" loading="lazy">
-        <figcaption>Focus: бирюзовая палитра, текст с таймкодами</figcaption>
-      </figure>
-      <figure class="g-card reveal">
-        <img src="volna-focus-half.png" alt="Focus на половине экрана рядом с другими окнами" loading="lazy">
-        <figcaption>Focus на половине экрана: Volna спокойно живёт в тайле</figcaption>
-      </figure>
-      <figure class="g-card reveal">
-        <img src="volna-crate-mix.png" alt="Crate Mix: случайная подборка из библиотеки" loading="lazy">
-        <figcaption>Crate Mix: случайная подборка без сети</figcaption>
-      </figure>
-    </div>
-  </section>
-
-  <section id="start">
-    <h2 class="reveal">Первый запуск</h2>
-    <p class="lede reveal">Готовая сборка — Linux x86_64, glibc 2.43+. Нужен mpv в PATH.</p>
-    <ol class="steps reveal">
-      <li>Скачай <b>Volna-0.2.1-linux-x86_64.tar.gz</b> и <b>SHA256SUMS.txt</b>
-        со <a href="https://github.com/wiseakk/Volna/releases/latest">страницы релиза</a> в одну папку.</li>
-      <li>Проверь сумму и распакуй архив:
-        <div class="code"><pre>sha256sum -c SHA256SUMS.txt &amp;&amp;
-tar -xzf Volna-0.2.1-linux-x86_64.tar.gz
-cd Volna-0.2.1-linux-x86_64</pre></div></li>
-      <li>Запусти плеер и выбери трек стрелками, <b>Enter</b> — воспроизведение:
-        <div class="code"><pre>./volna "$HOME/Music"</pre></div>
-        Для ярлыка в меню приложений запусти <code>./install.sh</code> без sudo.</li>
-    </ol>
-    <p class="req reveal">Загрузки и импорт: <code>curl</code>, <code>ffmpeg</code>, <code>flac</code>.
-      Токен Яндекса извлекает <code>extract-yandex-token.sh</code> из хранилища Luna Mod
-      или Chromium-браузера. Сборка из исходников: Rust 1.89+, <code>cargo build --release --locked</code>.</p>
-  </section>
-
-  <footer>
-    <svg viewBox="0 0 1440 120" preserveAspectRatio="none" style="display:block; height:44px; width:100%" aria-hidden="true">
-      <defs>
-        <linearGradient id="tideStrokeFoot" x1="0" x2="1" y1="0" y2="0">
-          <stop stop-color="#92eacb"/><stop offset="1" stop-color="#698cfa"/>
-        </linearGradient>
-      </defs>
-      <path fill="none" stroke="url(#tideStrokeFoot)" stroke-width="3" stroke-linecap="round" opacity=".55"
-        d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60"/>
-    </svg>
-    <div class="wrap foot-inner">
-      <span>Volna 0.2.1</span>
-      <a href="https://github.com/wiseakk/Volna">GitHub</a>
-      <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
-      <a href="https://github.com/wiseakk/Volna#readme">README</a>
-    </div>
-  </footer>
-
+<main id="content" class="wrap">
+<section class="hero" aria-labelledby="headline">
+<div class="hero-copy">
+<p class="label">Музыкальный плеер / Linux</p>
+<h1 id="headline">Твоя музыка.<br><em>Твой терминал.</em></h1>
+<p class="lede">Дай Volna папку с треками. Плеер соберёт библиотеку, покажет обложки и тексты, а когда захочется просто слушать, оставит на экране только главное.</p>
+<div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Релиз для Linux</a><a class="minor" href="#install">Как запустить</a></div>
+<p class="label system">v0.2.1 · x86_64 · mpv · glibc 2.43+</p>
 </div>
-
-<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Просмотр скриншота" aria-hidden="true">
-  <button class="lb-btn lb-close" type="button" aria-label="Закрыть">×</button>
-  <button class="lb-btn lb-prev" type="button" aria-label="Предыдущий скриншот">‹</button>
-  <figure>
-    <img id="lbImg" src="" alt="">
-    <figcaption id="lbCaption"></figcaption>
-  </figure>
-  <button class="lb-btn lb-next" type="button" aria-label="Следующий скриншот">›</button>
+<figure class="demo" id="demo" aria-label="Интерактивное демо Volna">
+<div class="demo-head label"><span>01 / Демо интерфейса</span><span>Без звука</span></div>
+<div class="terminal" id="terminal">
+<div class="chrome"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span>volna · ~/Music</span><span>DEMO</span></div>
+<div class="modes" id="modes" hidden role="group" aria-label="Режим демо">
+<button type="button" aria-pressed="true" aria-controls="library" data-panel="library">Библиотека</button><button type="button" aria-pressed="false" aria-controls="albums" data-panel="albums">Альбомы</button><button type="button" aria-pressed="false" aria-controls="focus-preview" data-panel="focus-preview">Focus</button>
 </div>
-
+<div class="view">
+<section class="panel" id="library" aria-label="Библиотека">
+<div class="paneltop"><b>Треки</b><span>3 записи</span></div>
+<ul>
+<li><button type="button" disabled class="track" data-track="0" aria-pressed="true"><span class="num">01</span><span>Тёплый шум<small>Контур</small></span><span class="time">3:41</span></button></li>
+<li><button type="button" disabled class="track" data-track="1" aria-pressed="false"><span class="num">02</span><span>Ниже горизонта<small>Маяки</small></span><span class="time">4:26</span></button></li>
+<li><button type="button" disabled class="track" data-track="2" aria-pressed="false"><span class="num">03</span><span>Город спит<small>Тихий цех</small></span><span class="time">2:58</span></button></li>
+</ul>
+</section>
+<section class="panel" id="albums" aria-label="Альбомы" hidden>
+<div class="paneltop"><b>Альбомы</b><span>3 обложки</span></div>
+<div class="albums">
+<button type="button" data-track="0" aria-pressed="true"><span class="cover" aria-hidden="true"></span><b>Контур</b><small>01</small></button>
+<button type="button" data-track="1" aria-pressed="false"><span class="cover two" aria-hidden="true"></span><b>Маяки</b><small>02</small></button>
+<button type="button" data-track="2" aria-pressed="false"><span class="cover three" aria-hidden="true"></span><b>Тихий цех</b><small>03</small></button>
+</div>
+</section>
+<section class="panel" id="focus-preview" aria-label="Focus" hidden>
+<div class="paneltop"><b>Focus</b><span>From cover</span></div>
+<div class="focus-preview"><div id="focus-cover" class="cover" aria-hidden="true"></div><div class="focus-text"><small id="focus-album">Контур</small><strong id="focus-title">Тёплый шум</strong><svg class="wave" viewBox="0 0 240 56" preserveAspectRatio="none" fill="none" aria-hidden="true"><path d="M1 28H239" stroke="currentColor" opacity=".23"/><path d="M1 28 C10 28 12 19 21 22 S31 38 41 36 S52 13 62 12 S73 43 84 41 S95 5 107 7 S121 52 133 47 S146 12 157 16 S168 38 180 38 S194 19 205 20 S218 30 228 29 S233 28 239 28" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div></div>
+</section>
+</div>
+<div class="status" role="status"><span id="current">01 · Тёплый шум</span><span class="meter" aria-hidden="true"></span><span id="duration">3:41</span></div>
+</div>
+<figcaption>Схема интерфейса с вымышленными треками. Выбери запись, а затем Focus, чтобы увидеть, как меняется палитра.</figcaption>
+</figure>
+</section>
+<div class="ribbon label" aria-label="Ключевые свойства"><div><b>01</b>Локальные файлы</div><div><b>02</b>Без аккаунта для библиотеки</div><div><b>03</b>Клавиатура и мышь</div></div>
+<section class="section" id="features" aria-labelledby="feature-title">
+<p class="label">02 / Возможности</p><h2 id="feature-title">От папки с музыкой до одного трека.</h2>
+<div class="features">
+<article class="feature"><p class="label">01 · Библиотека</p><h3>Найди нужный трек</h3><p>Альбомы, исполнители, поиск по тегам и очередь. Нажми <kbd>/</kbd>, чтобы искать по библиотеке.</p></article>
+<article class="feature" id="focus"><p class="label">02 · Focus</p><h3>Оставь только музыку</h3><p>Клавиша <kbd>f</kbd> переключает экран на обложку, управление и синхронный текст, если он есть. В теме From cover палитра берётся из обложки.</p></article>
+<article class="feature"><p class="label">03 · Визуализатор</p><h3>Увидь звук</h3><p>Нажми <kbd>v</kbd>, чтобы переключить столбцы, волну или символы. Для визуализации нужен выход PipeWire-Pulse с монитором.</p></article>
+</div>
+</section>
+<section class="section install" id="install" aria-labelledby="install-title">
+<div><p class="label">03 / Установка</p><h2 id="install-title">Запуск из терминала.</h2><p>Для готового архива нужны Linux x86_64, glibc 2.43 или новее и <code>mpv</code>. Скачай архив и <code>SHA256SUMS.txt</code> со страницы релиза в одну папку.</p><div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Открыть релиз</a><a class="minor" href="https://github.com/wiseakk/Volna#сборка-из-исходников">Сборка из исходников</a></div></div>
+<div class="command"><div class="command-head"><span class="label">В папке с архивом</span><button class="copy" id="copy" type="button" hidden>Копировать</button></div><pre><code id="commands">sha256sum -c SHA256SUMS.txt &amp;&amp;
+  tar -xzf Volna-0.2.1-linux-x86_64.tar.gz &amp;&amp;
+  cd Volna-0.2.1-linux-x86_64 &amp;&amp;
+  ./volna "$HOME/Music"</code></pre><p class="copy-status" id="copy-status" role="status"></p></div>
+</section>
+</main>
+<footer class="wrap foot"><span>Volna · плеер для Linux</span><a href="https://github.com/wiseakk/Volna">Исходный код на GitHub</a></footer>
 <script>
-(function () {
-  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-  /* scroll progress bar */
-  var progress = document.getElementById("progress");
-  function onScroll() {
-    var h = document.documentElement;
-    var max = h.scrollHeight - h.clientHeight;
-    progress.style.transform = "scaleX(" + (max > 0 ? h.scrollTop / max : 0) + ")";
-  }
-  addEventListener("scroll", onScroll, { passive: true });
-  onScroll();
-
-  /* reveal on scroll */
-  if ("IntersectionObserver" in window && !reduced) {
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) {
-          entry.target.classList.add("visible");
-          io.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.12 });
-    document.querySelectorAll(".reveal").forEach(function (el) { io.observe(el); });
-  } else {
-    document.querySelectorAll(".reveal").forEach(function (el) { el.classList.add("visible"); });
-  }
-
-  /* equalizer bars: randomised durations and delays */
-  document.querySelectorAll(".eq").forEach(function (box) {
-    var count = box.classList.contains("strip") ? 40 : 26;
-    for (var i = 0; i < count; i++) {
-      var bar = document.createElement("span");
-      bar.style.animationDuration = (0.65 + Math.random() * 0.95).toFixed(2) + "s";
-      bar.style.animationDelay = (-Math.random() * 2).toFixed(2) + "s";
-      box.appendChild(bar);
+(() => {
+  const get = id => document.getElementById(id);
+  const tracks = [
+    {title:"Тёплый шум", album:"Контур", time:"3:41", color:"#f6ab7f", cover:""},
+    {title:"Ниже горизонта", album:"Маяки", time:"4:26", color:"#b5d69c", cover:"two"},
+    {title:"Город спит", album:"Тихий цех", time:"2:58", color:"#bbc7fa", cover:"three"}
+  ];
+  const modeButtons = [...document.querySelectorAll("[data-panel]")];
+  const trackButtons = [...document.querySelectorAll("[data-track]")];
+  for (const button of modeButtons) button.addEventListener("click", () => {
+    for (const other of modeButtons) {
+      const active = other === button;
+      other.setAttribute("aria-pressed", active);
+      get(other.dataset.panel).hidden = !active;
     }
   });
-
-  /* dust particles drifting across the whole page */
-  var dustCanvas = document.getElementById("dust");
-  if (dustCanvas && dustCanvas.getContext) {
-    var dctx = dustCanvas.getContext("2d");
-    var parts = [];
-    var dW = 0, dH = 0;
-    var DUST_COLORS = [
-      [146, 234, 203], [146, 234, 203],
-      [105, 140, 250], [105, 140, 250],
-      [230, 237, 243]
-    ];
-    function dustResize() {
-      var dpr = Math.min(window.devicePixelRatio || 1, 2);
-      dW = window.innerWidth;
-      dH = window.innerHeight;
-      dustCanvas.width = Math.max(1, Math.round(dW * dpr));
-      dustCanvas.height = Math.max(1, Math.round(dH * dpr));
-      dctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      var count = Math.max(30, Math.min(90, Math.round(dW * dH / 16000)));
-      parts = [];
-      for (var i = 0; i < count; i++) {
-        parts.push({
-          x: Math.random() * dW,
-          y: Math.random() * dH,
-          r: 0.6 + Math.random() * 1.5,
-          v: 5 + Math.random() * 12,
-          phase: Math.random() * Math.PI * 2,
-          sway: 8 + Math.random() * 18,
-          alpha: 0.10 + Math.random() * 0.30,
-          tw: 0.5 + Math.random() * 1.5,
-          color: DUST_COLORS[(Math.random() * DUST_COLORS.length) | 0]
-        });
-      }
-    }
-    function dustDraw(t) {
-      dctx.clearRect(0, 0, dW, dH);
-      var span = dH + 40;
-      for (var i = 0; i < parts.length; i++) {
-        var p = parts[i];
-        var y = (((p.y - t * p.v) % span) + span) % span - 20;
-        var x = p.x + Math.sin(t * 0.25 + p.phase) * p.sway;
-        var a = p.alpha * (0.55 + 0.45 * Math.sin(t * p.tw + p.phase * 3));
-        dctx.fillStyle = "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + "," +
-          Math.max(0, a).toFixed(3) + ")";
-        dctx.beginPath();
-        dctx.arc(x, y, p.r, 0, 6.2832);
-        dctx.fill();
-      }
-    }
-    dustResize();
-    if (reduced) {
-      dustDraw(3.7);
-    } else {
-      var dustRunning = false, dustRaf = 0;
-      function dustLoop(nowMs) {
-        dustDraw(nowMs / 1000);
-        dustRaf = requestAnimationFrame(dustLoop);
-      }
-      function dustStart() {
-        if (!dustRunning) { dustRunning = true; dustRaf = requestAnimationFrame(dustLoop); }
-      }
-      function dustStop() {
-        dustRunning = false;
-        cancelAnimationFrame(dustRaf);
-      }
-      document.addEventListener("visibilitychange", function () {
-        document.hidden ? dustStop() : dustStart();
-      });
-      addEventListener("resize", dustResize);
-      dustStart();
-    }
+  for (const button of trackButtons) {
+    button.addEventListener("click", () => {
+      const i = Number(button.dataset.track);
+      const track = tracks[i];
+      for (const other of trackButtons) other.setAttribute("aria-pressed", Number(other.dataset.track) === i);
+      get("terminal").style.setProperty("--glow", track.color);
+      get("current").textContent = "0" + (i + 1) + " · " + track.title;
+      get("duration").textContent = track.time;
+      get("focus-title").textContent = track.title;
+      get("focus-album").textContent = track.album;
+      get("focus-cover").className = ("cover " + track.cover).trim();
+    });
+    button.disabled = false;
   }
-
-  /* background: a 3d wave heightfield across the whole page, drawn with a
-     hand-rolled perspective projection on a plain 2d canvas. No libraries,
-     no WebGL. The camera follows the mouse with a soft parallax. */
-  var wavesCanvas = document.getElementById("bgwaves");
-  if (wavesCanvas && wavesCanvas.getContext) {
-    var wctx = wavesCanvas.getContext("2d");
-    var ROWS = 26, COLS = 72;
-    var X_MIN = -3.4, X_MAX = 3.4, Y_NEAR = 0.45, Y_FAR = 8.5;
-    var CAM_H = 1.25, CAM_D = 0.9;
-    var MINT = [146, 234, 203], BLUE = [105, 140, 250];
-    var W = 0, H = 0;
-
-    function resize() {
-      var dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = window.innerWidth;
-      H = window.innerHeight;
-      wavesCanvas.width = Math.max(1, Math.round(W * dpr));
-      wavesCanvas.height = Math.max(1, Math.round(H * dpr));
-      wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    function wave(x, y, t) {
-      return 0.30 * Math.sin(2.4 * x + t * 1.05) * Math.cos(0.85 * y + t * 0.65)
-           + 0.16 * Math.sin(4.6 * x - t * 1.5 + 0.9 * y)
-           + 0.10 * Math.cos(1.7 * y - t * 0.85 + 1.4 * x);
-    }
-
-    function project(x, y, z, yaw, cx, horizon, focal) {
-      var c = Math.cos(yaw), s = Math.sin(yaw);
-      var x1 = x * c - y * s;
-      var y1 = x * s + y * c;
-      var depth = CAM_D + y1;
-      if (depth < 0.2) return null;
-      var k = focal / depth;
-      return [cx + x1 * k, horizon + (CAM_H - z) * k];
-    }
-
-    function mix(a, b, t) {
-      return [
-        Math.round(a[0] + (b[0] - a[0]) * t),
-        Math.round(a[1] + (b[1] - a[1]) * t),
-        Math.round(a[2] + (b[2] - a[2]) * t)
-      ];
-    }
-
-    var yawNow = 0, yawTarget = 0;
-
-    function draw(t) {
-      wctx.clearRect(0, 0, W, H);
-      var cx = W / 2;
-      var horizon = H * 0.58;
-      var focal = H * 1.05;
-      yawNow += (yawTarget - yawNow) * 0.045;
-      var yaw = 0.08 * Math.sin(t * 0.16) + yawNow;
-      var bob = 0.04 * Math.sin(t * 0.4);
-      var i, j, p;
-
-      /* sparse longitudinal lines, drawn first so rows paint over them */
-      wctx.lineWidth = 1;
-      wctx.strokeStyle = "rgba(105,140,250,0.07)";
-      for (i = 0; i <= COLS; i += 9) {
-        wctx.beginPath();
-        var open = false;
-        for (j = 0; j < ROWS; j++) {
-          var yy = Y_NEAR + (Y_FAR - Y_NEAR) * (j / (ROWS - 1));
-          var xx = X_MIN + (X_MAX - X_MIN) * (i / COLS);
-          p = project(xx, yy, wave(xx, yy, t) + bob, yaw, cx, horizon, focal);
-          if (!p) { open = false; continue; }
-          if (open) wctx.lineTo(p[0], p[1]); else { wctx.moveTo(p[0], p[1]); open = true; }
-        }
-        wctx.stroke();
+  get("modes").hidden = false;
+  if (navigator.clipboard?.writeText) {
+    const button = get("copy");
+    button.hidden = false;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(get("commands").textContent);
+        get("copy-status").textContent = "Команды скопированы.";
+      } catch {
+        get("copy-status").textContent = "Не удалось скопировать. Выдели команды вручную.";
       }
-
-      /* rows, far to near, mint near the viewer fading to blue at the horizon */
-      for (j = ROWS - 1; j >= 0; j--) {
-        var frac = j / (ROWS - 1);
-        var yy2 = Y_NEAR + (Y_FAR - Y_NEAR) * frac;
-        var col = mix(MINT, BLUE, frac);
-        var fade = 1 - frac;
-        wctx.strokeStyle = "rgba(" + col[0] + "," + col[1] + "," + col[2] + "," +
-          (0.05 + 0.42 * fade * fade).toFixed(3) + ")";
-        wctx.lineWidth = 0.8 + 1.6 * fade;
-        wctx.beginPath();
-        var started = false;
-        for (i = 0; i <= COLS; i++) {
-          var xx2 = X_MIN + (X_MAX - X_MIN) * (i / COLS);
-          p = project(xx2, yy2, wave(xx2, yy2, t) + bob, yaw, cx, horizon, focal);
-          if (!p) { started = false; continue; }
-          if (started) wctx.lineTo(p[0], p[1]); else { wctx.moveTo(p[0], p[1]); started = true; }
-        }
-        wctx.stroke();
-      }
-    }
-
-    resize();
-    if (reduced) {
-      draw(2.3);
-    } else {
-      var wRunning = false, wRaf = 0;
-      function waveLoop(now) {
-        draw(now / 1000);
-        wRaf = requestAnimationFrame(waveLoop);
-      }
-      function waveStart() {
-        if (!wRunning) { wRunning = true; wRaf = requestAnimationFrame(waveLoop); }
-      }
-      function waveStop() {
-        wRunning = false;
-        cancelAnimationFrame(wRaf);
-      }
-      document.addEventListener("visibilitychange", function () {
-        document.hidden ? waveStop() : waveStart();
-      });
-      addEventListener("resize", function () { resize(); draw(performance.now() / 1000); });
-
-      /* mouse parallax: waves lean towards the cursor, glows drift the other way */
-      var glowEl = document.getElementById("bgGlow");
-      addEventListener("mousemove", function (e) {
-        var mx = e.clientX / Math.max(1, window.innerWidth) - 0.5;
-        var my = e.clientY / Math.max(1, window.innerHeight) - 0.5;
-        yawTarget = mx * 0.30;
-        if (glowEl) {
-          glowEl.style.transform = "translate(" + (-mx * 30).toFixed(1) + "px," +
-            (-my * 22).toFixed(1) + "px)";
-        }
-      }, { passive: true });
-      waveStart();
-    }
-  }
-
-  /* lightbox: click any screenshot to enlarge it, arrows to flip through */
-  var lightbox = document.getElementById("lightbox");
-  if (lightbox) {
-    var lbImg = document.getElementById("lbImg");
-    var lbCaption = document.getElementById("lbCaption");
-    var shots = [];
-    document.querySelectorAll(".shot img, .g-card img").forEach(function (img) {
-      shots.push(img);
-      img.setAttribute("role", "button");
-      img.setAttribute("tabindex", "0");
-      img.setAttribute("aria-label", "Увеличить скриншот");
-    });
-    var lbIndex = 0, lbLastFocus = null;
-
-    function lbShow(i) {
-      lbIndex = (i + shots.length) % shots.length;
-      var img = shots[lbIndex];
-      lbImg.src = img.getAttribute("src");
-      lbImg.alt = img.getAttribute("alt") || "";
-      var fig = img.closest ? img.closest("figure") : null;
-      var cap = fig ? fig.querySelector("figcaption") : null;
-      lbCaption.textContent = cap ? cap.textContent : "";
-    }
-    function lbOpen(i) {
-      lbLastFocus = document.activeElement;
-      lbShow(i);
-      lightbox.classList.add("open");
-      lightbox.setAttribute("aria-hidden", "false");
-      document.body.style.overflow = "hidden";
-      lightbox.querySelector(".lb-close").focus();
-    }
-    function lbClose() {
-      lightbox.classList.remove("open");
-      lightbox.setAttribute("aria-hidden", "true");
-      document.body.style.overflow = "";
-      if (lbLastFocus && lbLastFocus.focus) lbLastFocus.focus();
-    }
-
-    shots.forEach(function (img) {
-      img.addEventListener("click", function () { lbOpen(shots.indexOf(img)); });
-      img.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
-          e.preventDefault();
-          lbOpen(shots.indexOf(img));
-        }
-      });
-    });
-
-    lightbox.querySelector(".lb-close").addEventListener("click", lbClose);
-    lightbox.querySelector(".lb-prev").addEventListener("click", function () { lbShow(lbIndex - 1); });
-    lightbox.querySelector(".lb-next").addEventListener("click", function () { lbShow(lbIndex + 1); });
-    lightbox.addEventListener("click", function (e) {
-      if (e.target === lightbox) lbClose();
-    });
-    addEventListener("keydown", function (e) {
-      if (!lightbox.classList.contains("open")) return;
-      if (e.key === "Escape") lbClose();
-      else if (e.key === "ArrowLeft") lbShow(lbIndex - 1);
-      else if (e.key === "ArrowRight") lbShow(lbIndex + 1);
     });
   }
-
-  /* 3d tilt on hover for screenshots and gallery cards */
-  var finePointer = window.matchMedia("(pointer: fine)").matches;
-  function tilt(el, max) {
-    el.addEventListener("mousemove", function (e) {
-      if (el.classList.contains("reveal") && !el.classList.contains("visible")) return;
-      var r = el.getBoundingClientRect();
-      var px = (e.clientX - r.left) / r.width - 0.5;
-      var py = (e.clientY - r.top) / r.height - 0.5;
-      el.style.transform = "perspective(700px) rotateX(" + (-py * max).toFixed(2) +
-        "deg) rotateY(" + (px * max).toFixed(2) + "deg)";
-    });
-    el.addEventListener("mouseleave", function () { el.style.transform = ""; });
-  }
-  if (finePointer && !reduced) {
-    document.querySelectorAll(".shot img").forEach(function (el) { tilt(el, 3); });
-    document.querySelectorAll(".g-card").forEach(function (card) { tilt(card, 6); });
-  }
-
-  /* copy buttons for code blocks */
-  document.querySelectorAll(".code pre").forEach(function (pre) {
-    var btn = document.createElement("button");
-    btn.className = "copy";
-    btn.type = "button";
-    btn.textContent = "копировать";
-    btn.addEventListener("click", function () {
-      var text = pre.textContent;
-      function done(ok) {
-        btn.textContent = ok ? "✓ скопировано" : "ошибка";
-        setTimeout(function () { btn.textContent = "копировать"; }, 1400);
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
-      } else {
-        done(false);
-      }
-    });
-    pre.parentElement.appendChild(btn);
-  });
 })();
 </script>
-
 </body>
 </html>
