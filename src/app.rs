@@ -1660,6 +1660,7 @@ impl App {
 
     fn handle_catalog_key(&mut self, key: KeyEvent, ctrl: bool, alt: bool) {
         let destination = self.effective_music_dirs().into_iter().next();
+        #[cfg(not(feature = "soulseek-edition"))]
         let yandex_destination = self.yandex_download_dir();
         let Some(Modal::Catalog(browser)) = &mut self.modal else {
             return;
@@ -1739,6 +1740,13 @@ impl App {
                 browser.message = "Queued local Luna import · F8".into();
                 self.advance_transfers();
             }
+            #[cfg(feature = "soulseek-edition")]
+            KeyCode::Char('w') if ctrl && press && count > 0 => {
+                browser.message =
+                    "Yandex downloads are not part of the Soulseek edition · use F6 Soulseek"
+                        .into();
+            }
+            #[cfg(not(feature = "soulseek-edition"))]
             KeyCode::Char('w') if ctrl && press && count > 0 => {
                 let row = browser.page.as_ref().unwrap().rows[browser.selected].clone();
                 if self.scan.scanning {
@@ -2365,6 +2373,7 @@ impl App {
     /// Folder for native Yandex downloads: the configured Soulseek folder
     /// when it lives inside the library, otherwise the first music folder.
     /// Either way the rescan after the download picks the file up.
+    #[cfg(not(feature = "soulseek-edition"))]
     fn yandex_download_dir(&self) -> Option<PathBuf> {
         if let Some(dir) = &self.config.soulseek_download_dir {
             let dir = expand_tilde(&dir.to_string_lossy());

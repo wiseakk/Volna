@@ -19,6 +19,47 @@ use volna::terminal::CellSize;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[cfg(feature = "soulseek-edition")]
+const HELP_TEXT: &str = "\
+Volna — a modern terminal music player (Soulseek edition)
+
+USAGE:
+    volna [OPTIONS] [MUSIC_DIR...]
+
+OPTIONS:
+    -h, --help       Show this help
+    -V, --version    Show version
+        --rescan     Ignore the cached library and rescan every file
+    --             Treat all following arguments as music directories
+
+ARGS:
+    MUSIC_DIR...     Folders to use for this run instead of the folders saved
+                     in the config (they are not written to config.toml)
+
+FILES:
+    ~/.config/volna/config.toml     Appearance and music folders
+    ~/.config/volna/state.json      Queue, position, volume, mode
+    ~/.cache/volna/library.json     Scanned library cache
+
+KEYS:
+    F6 Soulseek · F7 Yandex catalogue · F8 transfers
+    Space play/pause · Enter play/open · n/p next/prev
+    ←/→ seek 5s · ,/. seek 1s · +/- volume · m mute
+    s shuffle · r repeat · a add to queue · A add all shown
+    1-5 views · Tab cycle · / search · ? help · q quit
+    f Focus Mode · v visualizer · V album layout · o/O sort
+    M mini mode · [ / ] toggle sidebar / Now Playing panel
+
+This edition ships slskd right next to Volna: press F6, sign in to
+Soulseek and download — no separate slskd install, no API key entry.
+Yandex token extraction and native Yandex downloads are not part of
+this edition; catalogue search, local import and playback stay.
+
+Volna needs `mpv` in PATH for playback. Lyrics/cover lookups use `curl`,
+and the real audio visualizer uses PulseAudio/PipeWire `parec`.
+";
+
+#[cfg(not(feature = "soulseek-edition"))]
 const HELP_TEXT: &str = "\
 Volna — a modern terminal music player
 
@@ -63,6 +104,7 @@ struct Cli {
     force_rescan: bool,
 }
 
+#[cfg(not(feature = "soulseek-edition"))]
 struct ExtractToken {
     explicit: Option<PathBuf>,
     force: bool,
@@ -70,6 +112,7 @@ struct ExtractToken {
 
 enum CliAction {
     Run(Cli),
+    #[cfg(not(feature = "soulseek-edition"))]
     ExtractToken(ExtractToken),
     PrintHelp,
     PrintVersion,
@@ -81,7 +124,9 @@ fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> CliAction {
     let mut force_rescan = false;
     let mut positional_only = false;
     let mut saw_dir_arg = false;
+    #[cfg(not(feature = "soulseek-edition"))]
     let mut extract_token = false;
+    #[cfg(not(feature = "soulseek-edition"))]
     let mut token_force = false;
     for arg in args {
         if positional_only {
@@ -93,7 +138,9 @@ fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> CliAction {
             "-h" | "--help" => return CliAction::PrintHelp,
             "-V" | "--version" => return CliAction::PrintVersion,
             "--rescan" => force_rescan = true,
+            #[cfg(not(feature = "soulseek-edition"))]
             "--extract-yandex-token" => extract_token = true,
+            #[cfg(not(feature = "soulseek-edition"))]
             "--force" if extract_token => token_force = true,
             "--" => positional_only = true,
             other if other.starts_with('-') && other.len() > 1 => {
@@ -105,6 +152,7 @@ fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> CliAction {
             }
         }
     }
+    #[cfg(not(feature = "soulseek-edition"))]
     if extract_token {
         // The token scan takes at most one argument: the leveldb folder.
         if dirs.len() > 1 {
@@ -156,6 +204,7 @@ fn main() -> ExitCode {
             println!("volna {VERSION}");
             return ExitCode::SUCCESS;
         }
+        #[cfg(not(feature = "soulseek-edition"))]
         CliAction::ExtractToken(job) => {
             let paths = Paths::resolve();
             return match volna::yandex_token::extract(
@@ -371,6 +420,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "soulseek-edition"))]
     fn cli_parses_token_extraction() {
         match parse_cli(["--extract-yandex-token".to_string()]) {
             CliAction::ExtractToken(job) => {
@@ -404,5 +454,27 @@ mod tests {
             ]),
             CliAction::Error(_)
         ));
+    }
+
+    #[test]
+    #[cfg(feature = "soulseek-edition")]
+    fn cli_rejects_yandex_flags_in_soulseek_edition() {
+        // The Yandex token flags are unknown options in this edition.
+        assert!(matches!(
+            parse_cli(["--extract-yandex-token".to_string()]),
+            CliAction::Error(_)
+        ));
+        assert!(matches!(
+            parse_cli(["--force".to_string()]),
+            CliAction::Error(_)
+        ));
+        // Ordinary flags still parse.
+        match parse_cli(["--rescan".to_string(), "/tmp/music".to_string()]) {
+            CliAction::Run(cli) => {
+                assert!(cli.force_rescan);
+                assert_eq!(cli.dirs, Some(vec![PathBuf::from("/tmp/music")]));
+            }
+            _ => panic!("expected run"),
+        }
     }
 }

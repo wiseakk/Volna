@@ -22,6 +22,11 @@ sha2 = "0.10"
 toml = "1"
 unicode-width = "0.2"
 
+[features]
+# Soulseek-only edition: removes the Yandex token extraction CLI and the
+# native Yandex download path. The default build keeps every feature.
+soulseek-edition = []
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

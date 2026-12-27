@@ -25,6 +25,19 @@ pub const MIN_HEIGHT: u16 = 14;
 const SIDEBAR_MIN_WIDTH: u16 = 78;
 const SIDEBAR_TOGGLE_WIDTH: u16 = 2;
 
+/// F7 help entry: the Soulseek edition has no native Yandex download key.
+#[cfg(feature = "soulseek-edition")]
+const CATALOG_KEYS_HINT: &str = "Yandex Music catalogue · Enter search or refresh playlist · Ctrl+D import · Ctrl+A queue · Ctrl+E export";
+#[cfg(not(feature = "soulseek-edition"))]
+const CATALOG_KEYS_HINT: &str = "Yandex Music catalogue · Enter search or refresh playlist · Ctrl+W download · Ctrl+D import · Ctrl+A queue · Ctrl+E export";
+
+/// Catalogue footer hint, matching the keys the edition actually supports.
+#[cfg(feature = "soulseek-edition")]
+const CATALOG_FOOTER_HINT: &str =
+    "Ctrl+D Luna import · Ctrl+A queue · Ctrl+E export · F8 transfers · Esc";
+#[cfg(not(feature = "soulseek-edition"))]
+const CATALOG_FOOTER_HINT: &str = "Ctrl+W Yandex download · Ctrl+D Luna import · Ctrl+A queue · Ctrl+E export · F8 transfers · Esc";
+
 #[derive(Clone, Copy, Debug)]
 pub struct CoverLayout {
     pub cols: u16,
@@ -4332,10 +4345,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "F6",
                 "Search Soulseek via local slskd; Enter searches, Ctrl+T album tab, Ctrl+D track/album, Ctrl+A album, Ctrl+F FLAC filter, Ctrl+S sort",
             ),
-            (
-                "F7",
-                "Yandex Music catalogue · Enter search or refresh playlist · Ctrl+W download · Ctrl+D import · Ctrl+A queue · Ctrl+E export",
-            ),
+            ("F7", CATALOG_KEYS_HINT),
             (
                 "F8",
                 "Transfers and session history · Delete removes a pending job",
@@ -5498,14 +5508,7 @@ fn draw_catalog(
             );
         }
     }
-    put(
-        buf,
-        x,
-        rect.bottom() - 1,
-        w,
-        "Ctrl+W Yandex download · Ctrl+D Luna import · Ctrl+A queue · Ctrl+E export · F8 transfers · Esc",
-        accent,
-    );
+    put(buf, x, rect.bottom() - 1, w, CATALOG_FOOTER_HINT, accent);
     Some(Position::new(x + 2 + display_width(&input) as u16, y + 1))
 }
 
