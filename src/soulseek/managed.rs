@@ -6,6 +6,7 @@ use std::fmt;
 use std::fs::{self, DirBuilder, File};
 use std::io::{Read, Write};
 use std::net::TcpListener;
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -71,6 +72,12 @@ fn random_hex() -> std::io::Result<String> {
 }
 
 pub fn backend() -> Option<PathBuf> {
+    // The bundled companion is a Linux x86_64 build and the launcher below
+    // needs setpriv. Other platforms connect to a user-installed slskd
+    // through external mode (slskd.key / VOLNA_SLSKD_API_KEY, see README).
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -142,6 +149,16 @@ pub fn connect(
     download_dir: &Path,
     cancelled: &AtomicBool,
 ) -> LoginResult {
+    let exe = match backend() {
+        Some(exe) => exe,
+        None if cfg!(target_os = "linux") => return Err("Bundled Soulseek client not found"),
+        None => {
+            return Err(
+                "Managed Soulseek is Linux-only. Install slskd yourself, then set \
+                 VOLNA_SLSKD_API_KEY or save its API key to slskd.key (see README)",
+            );
+        }
+    };
     let from_keyring = credentials.is_none();
     let credentials = match credentials.take() {
         Some(credentials) => credentials,
@@ -153,7 +170,6 @@ pub fn connect(
     if credentials.username.trim().is_empty() || credentials.password.is_empty() {
         return Err("Enter your Soulseek login and password");
     }
-    let exe = backend().ok_or("Bundled Soulseek client not found")?;
     let key = random_hex().map_err(|_| "Could not initialize the local client")?;
     let web_password = random_hex().map_err(|_| "Could not initialize the local client")?;
     let runtime = std::env::temp_dir().join(format!("volna-slskd-{}", &key[..24]));
@@ -169,8 +185,11 @@ pub fn connect(
         .port();
     let extract = cache.join("slskd-runtime");
     fs::create_dir_all(&extract).map_err(|_| "Could not prepare the companion runtime")?;
-    DirBuilder::new()
-        .mode(0o700)
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut runtime_dir = DirBuilder::new();
+    #[cfg(unix)]
+    runtime_dir.mode(0o700);
+    runtime_dir
         .create(&runtime)
         .map_err(|_| "Could not prepare the companion runtime")?;
     // slskd refuses to start when a download directory is missing, and its

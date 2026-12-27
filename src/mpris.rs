@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -200,12 +201,11 @@ impl ArtworkStore {
             .dir
             .as_ref()?
             .join(format!("cover-{}.{extension}", self.revision));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .ok()?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&path).ok()?;
         if file.write_all(bytes).is_err() {
             let _ = fs::remove_file(&path);
             return None;
@@ -247,7 +247,11 @@ fn create_art_dir() -> Option<PathBuf> {
             .as_nanos();
         let dir = base.join(format!("volna-mpris-art-{}-{clock}", std::process::id()));
         // Atomic fresh directory: never use a preexisting file/symlink.
-        if DirBuilder::new().mode(0o700).create(&dir).is_ok() {
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        if builder.create(&dir).is_ok() {
             return Some(dir);
         }
     }

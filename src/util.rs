@@ -201,6 +201,12 @@ pub fn compress_home(path: &Path) -> String {
 }
 
 pub fn home_dir() -> Option<PathBuf> {
+    // Windows always sets USERPROFILE; HOME only appears in shells that set
+    // it (Git Bash, MSYS), so prefer the native variable there.
+    #[cfg(windows)]
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(profile));
+    }
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)

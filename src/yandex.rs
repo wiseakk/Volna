@@ -53,8 +53,13 @@ pub fn load_token(config_dir: &Path) -> Result<String, &'static str> {
         return validate_token(&value);
     }
     let path = config_dir.join("yandex_token");
-    let value = std::fs::read_to_string(&path)
-        .map_err(|_| "No Yandex token. Run extract-yandex-token.sh or set VOLNA_YANDEX_TOKEN")?;
+    let value = std::fs::read_to_string(&path).map_err(|_| {
+        if cfg!(windows) {
+            "No Yandex token. Run volna --extract-yandex-token or set VOLNA_YANDEX_TOKEN"
+        } else {
+            "No Yandex token. Run extract-yandex-token.sh or set VOLNA_YANDEX_TOKEN"
+        }
+    })?;
     validate_token(&value)
 }
 
@@ -66,7 +71,11 @@ fn validate_token(value: &str) -> Result<String, &'static str> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
     {
-        return Err("Yandex token looks invalid. Run extract-yandex-token.sh again");
+        return Err(if cfg!(windows) {
+            "Yandex token looks invalid. Run volna --extract-yandex-token again"
+        } else {
+            "Yandex token looks invalid. Run extract-yandex-token.sh again"
+        });
     }
     Ok(token.to_owned())
 }

@@ -5932,7 +5932,7 @@ fn fraction_in(x: u16, rect: Rect) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::{CacheEntry, read_track_from_path, save_cache};
+    use crate::library::{CacheEntry, file_identity, read_track_from_path, save_cache};
     use crate::model::TrackSource;
     use crossterm::event::{MouseEvent, MouseEventKind};
     use std::sync::mpsc::{self, Receiver, channel};
@@ -6573,9 +6573,10 @@ mod tests {
             if i < 2 {
                 let meta = std::fs::metadata(&path).unwrap();
                 let mtime = meta.modified().unwrap().duration_since(UNIX_EPOCH).unwrap();
+                let (device, inode) = file_identity(&meta);
                 entries.push(CacheEntry {
-                    device: std::os::unix::fs::MetadataExt::dev(&meta),
-                    inode: std::os::unix::fs::MetadataExt::ino(&meta),
+                    device,
+                    inode,
                     path,
                     mtime_secs: mtime.as_secs() as i64,
                     mtime_nanos: mtime.subsec_nanos(),

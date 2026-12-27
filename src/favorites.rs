@@ -117,6 +117,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn private_file() -> OpenOptions {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut opts = File::options();
     #[cfg(unix)]
     {

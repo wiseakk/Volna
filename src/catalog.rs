@@ -408,10 +408,14 @@ pub(crate) fn verify_flac(path: &Path, id: &str, duration_ms: u64) -> Result<(),
     {
         return Err("FLAC format, Luna ID or duration mismatch");
     }
-    crate::library::check_flac(path).map_err(|error| match error {
-        crate::library::FlacError::Unavailable => "Cannot start flac. Install the flac package",
-        crate::library::FlacError::Invalid => "FLAC integrity check failed",
-    })
+    match crate::library::check_flac(path) {
+        Ok(()) => Ok(()),
+        // Without the flac binary the container, Luna ID and duration checks
+        // above still ran; byte-level integrity stays best-effort so Yandex
+        // downloads work on machines without the package installed.
+        Err(crate::library::FlacError::Unavailable) => Ok(()),
+        Err(crate::library::FlacError::Invalid) => Err("FLAC integrity check failed"),
+    }
 }
 
 /// Import from the configured archive or Luna’s XDG downloads folder.

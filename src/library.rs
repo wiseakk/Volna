@@ -11,7 +11,6 @@ use lofty::probe::Probe;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -832,6 +831,23 @@ fn renamed_files(
         .collect()
 }
 
+/// File identity for cache freshness. Unix compares (device, inode), which
+/// survives renames and hard links; other platforms have no stable std
+/// equivalent (Windows file indices are an unstable API), so identity is
+/// (0, 0) there and the mtime+size checks decide freshness.
+pub(crate) fn file_identity(metadata: &fs::Metadata) -> (u64, u64) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.dev(), metadata.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        (0, 0)
+    }
+}
+
 fn process_file(
     path: &Path,
     cached: &HashMap<PathBuf, CacheEntry>,
@@ -842,11 +858,12 @@ fn process_file(
     let mtime_secs = mtime.as_secs() as i64;
     let mtime_nanos = mtime.subsec_nanos();
     let size = metadata.len();
+    let (device, inode) = file_identity(&metadata);
 
     if !force
         && let Some(entry) = cached.get(path)
-        && entry.device == metadata.dev()
-        && entry.inode == metadata.ino()
+        && entry.device == device
+        && entry.inode == inode
         && entry.mtime_secs == mtime_secs
         && entry.mtime_nanos == mtime_nanos
         && entry.size == size
@@ -856,8 +873,8 @@ fn process_file(
 
     let track = read_track_from_path(path)?;
     Some(CacheEntry {
-        device: metadata.dev(),
-        inode: metadata.ino(),
+        device,
+        inode,
         path: path.to_path_buf(),
         mtime_secs,
         mtime_nanos,

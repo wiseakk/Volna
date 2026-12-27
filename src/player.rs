@@ -9,8 +9,10 @@
 
 use crate::model::TrackSource;
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -18,6 +20,230 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Windows IPC transport. mpv serves `--input-ipc-server` as a named pipe
+/// there (duplex, byte read mode, one thread per client, access restricted to
+/// the current user), so the client side is a plain synchronous handle: one
+/// thread blocks on ReadFile for events while the worker writes commands.
+#[cfg(windows)]
+mod windows_pipe {
+    use std::io;
+
+    type HANDLE = *mut std::ffi::c_void;
+
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const OPEN_EXISTING: u32 = 3;
+    const DUPLICATE_SAME_ACCESS: u32 = 2;
+    const INVALID_HANDLE: isize = -1;
+
+    // Peer-gone states: mpv treats them as normal disconnects, so report EOF.
+    const ERROR_BROKEN_PIPE: i32 = 109;
+    const ERROR_PIPE_NOT_CONNECTED: i32 = 233;
+    const ERROR_NO_DATA: i32 = 232;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *const std::ffi::c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: HANDLE,
+        ) -> HANDLE;
+        fn ReadFile(
+            h_file: HANDLE,
+            lp_buffer: *mut std::ffi::c_void,
+            n_number_of_bytes_to_read: u32,
+            lp_number_of_bytes_read: *mut u32,
+            lp_overlapped: *const std::ffi::c_void,
+        ) -> i32;
+        fn WriteFile(
+            h_file: HANDLE,
+            lp_buffer: *const std::ffi::c_void,
+            n_number_of_bytes_to_write: u32,
+            lp_number_of_bytes_written: *mut u32,
+            lp_overlapped: *const std::ffi::c_void,
+        ) -> i32;
+        fn CloseHandle(h_object: HANDLE) -> i32;
+        fn GetCurrentProcess() -> HANDLE;
+        fn DuplicateHandle(
+            h_source_process_handle: HANDLE,
+            h_source_handle: HANDLE,
+            h_target_process_handle: HANDLE,
+            lp_target_handle: *mut HANDLE,
+            dw_desired_access: u32,
+            b_inherit_handle: i32,
+            dw_options: u32,
+        ) -> i32;
+    }
+
+    /// One synchronous duplex pipe handle. Ownership moves with the value and
+    /// exactly one thread uses a handle at a time, so the Drop-close below
+    /// never races another user of the same handle.
+    pub struct PipeHandle {
+        handle: HANDLE,
+    }
+
+    // SAFETY: the handle is never aliased or touched by two threads at once;
+    // it is moved into the reader thread (or duplicated for the writer) and
+    // closed by whichever thread owns it last.
+    unsafe impl Send for PipeHandle {}
+
+    impl PipeHandle {
+        pub fn connect(name: &str) -> io::Result<Self> {
+            let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            let handle = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    0,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            };
+            if handle.is_null() || handle as isize == INVALID_HANDLE {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self { handle })
+        }
+
+        pub fn try_clone(&self) -> io::Result<Self> {
+            let mut duplicate: HANDLE = std::ptr::null_mut();
+            let ok = unsafe {
+                DuplicateHandle(
+                    GetCurrentProcess(),
+                    self.handle,
+                    GetCurrentProcess(),
+                    &mut duplicate,
+                    0,
+                    0,
+                    DUPLICATE_SAME_ACCESS,
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self { handle: duplicate })
+        }
+    }
+
+    impl Drop for PipeHandle {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.handle) };
+        }
+    }
+
+    impl io::Read for PipeHandle {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            let mut read = 0u32;
+            let ok = unsafe {
+                ReadFile(
+                    self.handle,
+                    buf.as_mut_ptr().cast(),
+                    buf.len().min(u32::MAX as usize) as u32,
+                    &mut read,
+                    std::ptr::null(),
+                )
+            };
+            if ok == 0 {
+                let error = io::Error::last_os_error();
+                if matches!(
+                    error.raw_os_error(),
+                    Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA)
+                ) {
+                    return Ok(0);
+                }
+                return Err(error);
+            }
+            Ok(read as usize)
+        }
+    }
+
+    impl io::Write for PipeHandle {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            let mut written = 0u32;
+            let ok = unsafe {
+                WriteFile(
+                    self.handle,
+                    buf.as_ptr().cast(),
+                    buf.len().min(u32::MAX as usize) as u32,
+                    &mut written,
+                    std::ptr::null(),
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(written as usize)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+}
+
+/// One mpv IPC connection: a Unix socket on Unix systems, a named-pipe
+/// handle on Windows. Both carry newline-delimited JSON in both directions.
+enum IpcStream {
+    #[cfg(unix)]
+    Unix(UnixStream),
+    #[cfg(windows)]
+    Pipe(windows_pipe::PipeHandle),
+}
+
+impl IpcStream {
+    fn try_clone(&self) -> std::io::Result<Self> {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.try_clone().map(Self::Unix),
+            #[cfg(windows)]
+            Self::Pipe(pipe) => pipe.try_clone().map(Self::Pipe),
+        }
+    }
+}
+
+impl Read for IpcStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.read(buf),
+            #[cfg(windows)]
+            Self::Pipe(pipe) => pipe.read(buf),
+        }
+    }
+}
+
+impl Write for IpcStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.write(buf),
+            #[cfg(windows)]
+            Self::Pipe(pipe) => pipe.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(stream) => stream.flush(),
+            #[cfg(windows)]
+            Self::Pipe(pipe) => pipe.flush(),
+        }
+    }
+}
 
 /// Media ready to be handed to the audio engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -373,7 +599,10 @@ impl SeekObserver {
     }
 }
 
-fn socket_path() -> PathBuf {
+/// Platform IPC endpoint for `--input-ipc-server`: a Unix socket path, or a
+/// Windows named pipe (mpv accepts both spellings).
+#[cfg(unix)]
+fn ipc_endpoint() -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -388,14 +617,41 @@ fn socket_path() -> PathBuf {
     std::env::temp_dir().join(name)
 }
 
+#[cfg(windows)]
+fn ipc_endpoint() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!(r"\\.\pipe\volna-{}-{nanos}", std::process::id())
+}
+
+#[cfg(unix)]
 fn unreachable_dir(path: &Path) -> bool {
     // Helper kept tiny: parent must exist for the IPC socket.
     !path.parent().is_some_and(|p| p.is_dir())
 }
 
+#[cfg(unix)]
 fn spawn_mpv(socket: &Path, volume: f64, muted: bool) -> std::io::Result<Child> {
-    let mut cmd = Command::new("mpv");
+    let cmd = Command::new("mpv");
     let ipc = format!("--input-ipc-server={}", socket.to_string_lossy());
+    spawn_mpv_inner(cmd, ipc, volume, muted)
+}
+
+#[cfg(windows)]
+fn spawn_mpv(pipe: &str, volume: f64, muted: bool) -> std::io::Result<Child> {
+    let cmd = Command::new("mpv");
+    let ipc = format!("--input-ipc-server={pipe}");
+    spawn_mpv_inner(cmd, ipc, volume, muted)
+}
+
+fn spawn_mpv_inner(
+    mut cmd: Command,
+    ipc: String,
+    volume: f64,
+    muted: bool,
+) -> std::io::Result<Child> {
     let volume_arg = format!("--volume={:.3}", volume.clamp(0.0, 100.0));
     let mute_arg = format!("--mute={}", if muted { "yes" } else { "no" });
     cmd.args([
@@ -426,7 +682,7 @@ fn spawn_mpv(socket: &Path, volume: f64, muted: bool) -> std::io::Result<Child> 
         .spawn()
 }
 
-fn write_json(writer: &mut UnixStream, value: &Value) -> std::io::Result<()> {
+fn write_json(writer: &mut IpcStream, value: &Value) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(value).map_err(std::io::Error::other)?;
     line.push(b'\n');
     writer.write_all(&line)?;
@@ -439,7 +695,7 @@ fn mpv_volume(volume: u8, gain: f64) -> f64 {
     f64::from(volume) * gain.clamp(0.0, 1.0).cbrt()
 }
 
-fn write_volume(writer: &mut UnixStream, volume: u8, gain: f64) -> std::io::Result<()> {
+fn write_volume(writer: &mut IpcStream, volume: u8, gain: f64) -> std::io::Result<()> {
     write_json(
         writer,
         &json!({"command": ["set_property", "volume", mpv_volume(volume, gain)]}),
@@ -453,9 +709,10 @@ fn worker_main(
     initial_gain: f64,
     on_event: Arc<dyn Fn(PlayerEvent) + Send + Sync>,
 ) {
-    let socket = socket_path();
-    if unreachable_dir(&socket) {
-        cleanup_orphans(&socket, None);
+    let endpoint = ipc_endpoint();
+    #[cfg(unix)]
+    if unreachable_dir(&endpoint) {
+        cleanup_orphans(&endpoint, None);
         on_event(PlayerEvent::Error(
             "mpv IPC socket directory is not available".into(),
         ));
@@ -463,7 +720,7 @@ fn worker_main(
         return;
     }
     let mut child = match spawn_mpv(
-        &socket,
+        &endpoint,
         mpv_volume(initial_volume, initial_gain),
         initial_muted,
     ) {
@@ -481,15 +738,15 @@ fn worker_main(
         }
     };
 
-    let stream = connect_with_retry(&socket, &mut child);
+    let stream = connect_with_retry(&endpoint, &mut child);
     let Some(stream) = stream else {
         let message = child
             .try_wait()
             .ok()
             .flatten()
             .map(|status| format!("mpv exited during startup ({status})"))
-            .unwrap_or_else(|| "Could not connect to mpv IPC socket".to_string());
-        cleanup_orphans(&socket, Some(&mut child));
+            .unwrap_or_else(|| "Could not connect to mpv IPC".to_string());
+        cleanup_orphans(&endpoint, Some(&mut child));
         on_event(PlayerEvent::Error(message));
         drain_until_shutdown(cmd_rx);
         return;
@@ -498,7 +755,7 @@ fn worker_main(
     let mut writer = match stream.try_clone() {
         Ok(writer) => writer,
         Err(err) => {
-            cleanup_orphans(&socket, Some(&mut child));
+            cleanup_orphans(&endpoint, Some(&mut child));
             on_event(PlayerEvent::Error(format!("mpv IPC error: {err}")));
             drain_until_shutdown(cmd_rx);
             return;
@@ -634,17 +891,19 @@ fn worker_main(
     }
     let _ = child.kill();
     let _ = child.wait();
-    let _ = std::fs::remove_file(&socket);
+    #[cfg(unix)]
+    let _ = std::fs::remove_file(&endpoint);
     if let Some(handle) = reader_handle {
         let _ = handle.join();
     }
 }
 
-fn connect_with_retry(socket: &PathBuf, child: &mut Child) -> Option<UnixStream> {
+#[cfg(unix)]
+fn connect_with_retry(socket: &Path, child: &mut Child) -> Option<IpcStream> {
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
         match UnixStream::connect(socket) {
-            Ok(stream) => return Some(stream),
+            Ok(stream) => return Some(IpcStream::Unix(stream)),
             Err(err) => {
                 let exited = matches!(child.try_wait(), Ok(Some(_)));
                 if exited || Instant::now() >= deadline {
@@ -657,12 +916,41 @@ fn connect_with_retry(socket: &PathBuf, child: &mut Child) -> Option<UnixStream>
     }
 }
 
-fn cleanup_orphans(socket: &PathBuf, child: Option<&mut Child>) {
+#[cfg(windows)]
+fn connect_with_retry(pipe: &str, child: &mut Child) -> Option<IpcStream> {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        match windows_pipe::PipeHandle::connect(pipe) {
+            Ok(handle) => return Some(IpcStream::Pipe(handle)),
+            Err(err) => {
+                let exited = matches!(child.try_wait(), Ok(Some(_)));
+                if exited || Instant::now() >= deadline {
+                    let _ = err;
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn cleanup_orphans(socket: &Path, child: Option<&mut Child>) {
     if let Some(child) = child {
         let _ = child.kill();
         let _ = child.wait();
     }
     let _ = std::fs::remove_file(socket);
+}
+
+#[cfg(windows)]
+fn cleanup_orphans(pipe: &str, child: Option<&mut Child>) {
+    // Named pipes leave no filesystem residue once mpv exits.
+    let _ = pipe;
+    if let Some(child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 fn drain_until_shutdown(cmd_rx: Receiver<PlayerCommand>) {
