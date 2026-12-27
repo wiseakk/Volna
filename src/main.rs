@@ -29,6 +29,11 @@ OPTIONS:
     -h, --help       Show this help
     -V, --version    Show version
         --rescan     Ignore the cached library and rescan every file
+        --extract-yandex-token
+                     Find the Yandex token in Luna Mod / Chromium storage
+                     and save it to the config dir. Optional: --force to
+                     replace an existing token, or a leveldb folder path.
+    --force          With --extract-yandex-token, overwrite an old token
     --             Treat all following arguments as music directories
 
 ARGS:
@@ -58,8 +63,14 @@ struct Cli {
     force_rescan: bool,
 }
 
+struct ExtractToken {
+    explicit: Option<PathBuf>,
+    force: bool,
+}
+
 enum CliAction {
     Run(Cli),
+    ExtractToken(ExtractToken),
     PrintHelp,
     PrintVersion,
     Error(String),
@@ -70,6 +81,8 @@ fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> CliAction {
     let mut force_rescan = false;
     let mut positional_only = false;
     let mut saw_dir_arg = false;
+    let mut extract_token = false;
+    let mut token_force = false;
     for arg in args {
         if positional_only {
             dirs.push(expand_arg(&arg));
@@ -80,6 +93,8 @@ fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> CliAction {
             "-h" | "--help" => return CliAction::PrintHelp,
             "-V" | "--version" => return CliAction::PrintVersion,
             "--rescan" => force_rescan = true,
+            "--extract-yandex-token" => extract_token = true,
+            "--force" if extract_token => token_force = true,
             "--" => positional_only = true,
             other if other.starts_with('-') && other.len() > 1 => {
                 return CliAction::Error(format!("Unknown option: {other}"));
@@ -89,6 +104,18 @@ fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> CliAction {
                 saw_dir_arg = true;
             }
         }
+    }
+    if extract_token {
+        // The token scan takes at most one argument: the leveldb folder.
+        if dirs.len() > 1 {
+            return CliAction::Error(
+                "--extract-yandex-token takes at most one directory argument".to_string(),
+            );
+        }
+        return CliAction::ExtractToken(ExtractToken {
+            explicit: dirs.pop(),
+            force: token_force,
+        });
     }
     CliAction::Run(Cli {
         dirs: if saw_dir_arg { Some(dirs) } else { None },
@@ -128,6 +155,20 @@ fn main() -> ExitCode {
         CliAction::PrintVersion => {
             println!("volna {VERSION}");
             return ExitCode::SUCCESS;
+        }
+        CliAction::ExtractToken(job) => {
+            let paths = Paths::resolve();
+            return match volna::yandex_token::extract(
+                job.force,
+                job.explicit.as_deref(),
+                &paths.config_dir,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("volna: {err}");
+                    ExitCode::from(1)
+                }
+            };
         }
         CliAction::Error(message) => {
             eprintln!("volna: {message}\nTry `volna --help` for usage.");
@@ -325,6 +366,42 @@ mod tests {
         ));
         assert!(matches!(
             parse_cli(["--bogus".to_string()]),
+            CliAction::Error(_)
+        ));
+    }
+
+    #[test]
+    fn cli_parses_token_extraction() {
+        match parse_cli(["--extract-yandex-token".to_string()]) {
+            CliAction::ExtractToken(job) => {
+                assert!(!job.force);
+                assert_eq!(job.explicit, None);
+            }
+            _ => panic!("expected token extraction"),
+        }
+        match parse_cli([
+            "--extract-yandex-token".to_string(),
+            "--force".to_string(),
+            "/tmp/leveldb".to_string(),
+        ]) {
+            CliAction::ExtractToken(job) => {
+                assert!(job.force);
+                assert_eq!(job.explicit, Some(PathBuf::from("/tmp/leveldb")));
+            }
+            _ => panic!("expected token extraction"),
+        }
+        // --force without the extraction flag stays an unknown option.
+        assert!(matches!(
+            parse_cli(["--force".to_string()]),
+            CliAction::Error(_)
+        ));
+        // More than one directory is rejected.
+        assert!(matches!(
+            parse_cli([
+                "--extract-yandex-token".to_string(),
+                "/a".to_string(),
+                "/b".to_string()
+            ]),
             CliAction::Error(_)
         ));
     }
