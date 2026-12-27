@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Volna / Убийца скучных плееров</title>
+<title>Volna — музыка в терминале Linux</title>
 <meta name="description" content="Volna — плеер для локальной музыки в терминале Linux. Библиотека, Focus, обложки и живой визуализатор.">
 <meta name="theme-color" content="#10090b">
-<meta property="og:title" content="Volna / Убийца скучных плееров">
+<meta property="og:title" content="Volna — музыка в терминале Linux">
 <meta property="og:description" content="Локальная музыка в терминале Linux.">
 <meta property="og:image" content="https://wiseakk.github.io/Volna/gallery/albums.webp">
 <link rel="canonical" href="https://wiseakk.github.io/Volna/">
@@ -15,8 +15,7 @@
 :root{color-scheme:dark;--black:#10090b;--panel:#1b1115;--paper:#fbefed;--muted:#ceb5ba;--red:#ff656c;--blood:#a91b32;--edge:#583139;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--black);color:var(--paper);font:16px/1.53 system-ui,sans-serif}a{color:inherit;text-underline-offset:4px}a:hover{color:var(--red)}button{font:inherit;cursor:pointer}button:disabled{opacity:.42;cursor:default}img,svg{display:block;max-width:100%}h1,h2,h3,p,figure{margin:0}a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid #ffc1c4;outline-offset:3px}.wrap{width:min(1120px,100% - 72px);margin-inline:auto}.mono{font:650 .75rem/1.4 var(--mono);letter-spacing:.085em;text-transform:uppercase}.skip{position:absolute;z-index:5;top:10px;left:10px;padding:10px;background:var(--black);transform:translateY(-160%)}.skip:focus{transform:none}
 .header{border-bottom:1px solid var(--edge)}.row{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:64px}.brand{display:inline-flex;align-items:center;gap:9px;font-weight:800;text-decoration:none}.brand svg{color:var(--red)}.nav{display:flex;flex-wrap:wrap;gap:10px 24px}.nav a{min-height:43px;display:inline-flex;align-items:center;color:var(--muted);font-size:.87rem;font-weight:620;text-decoration:none}.nav a:hover{color:var(--red)}
-.hero{position:relative;isolation:isolate;overflow:hidden;padding-block:64px 32px;background:radial-gradient(ellipse at 86% 20%,#591125 0%,transparent 59%),radial-gradient(ellipse at 8% 0%,#301018 0%,transparent 55%),var(--black)}.hero::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;background:repeating-linear-gradient(90deg,transparent 0 57px,#ed6a7612 58px,transparent 59px),repeating-linear-gradient(0deg,transparent 0 57px,#ed6a7612 58px,transparent 59px);mask-image:linear-gradient(black,transparent 95%)}.hero .wrap{position:relative}.drips{position:absolute;top:-2px;right:0;width:min(78vw,900px);height:auto;color:#af1835;opacity:.74;pointer-events:none;z-index:-1;overflow:visible}.drips .drop{transform-origin:top;animation:drip .95s cubic-bezier(.15,.55,.3,1) both}.drips .drop:nth-child(2){animation-delay:.06s}.drips .drop:nth-child(3){animation-delay:.13s}@keyframes drip{from{transform:scaleY(.63);opacity:.2}to{transform:scaleY(1);opacity:1}}
-.hero-grid{display:grid;grid-template-columns:1.55fr .65fr;align-items:end;gap:28px}.eyebrow{display:flex;align-items:center;gap:9px;color:var(--red);margin-bottom:10px}.eyebrow::before{content:"";width:13px;border-top:2px solid currentColor}.hero h1{font-size:clamp(3.2rem,7.8vw,7.9rem);line-height:.88;letter-spacing:-.088em;font-weight:860;text-wrap:balance}.hero h1 span{display:block;color:var(--red);text-shadow:0 0 42px #ff445035}.hero-copy{align-self:end;padding:14px 0 5px 16px;border-left:1px solid #ab4255;max-width:30ch;background:linear-gradient(90deg,#1d0c12b0,transparent)}.hero-copy p{color:var(--muted);font-size:clamp(.97rem,1.3vw,1.12rem)}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px}.cta,.ghost{display:inline-flex;min-height:44px;align-items:center;padding:8px 14px;text-decoration:none;font-size:.88rem;font-weight:730}.cta{background:var(--red);color:#26070b;border:1px solid var(--red);box-shadow:0 0 30px #f54b5540}.cta:hover{background:#ff8992;color:#26070b}.ghost{border:1px solid var(--edge)}.hero-copy .mono{margin-top:13px;font-size:.66rem;color:#e4c8cb}
+.cta,.ghost{display:inline-flex;min-height:45px;align-items:center;padding:8px 17px;text-decoration:none;font-size:.88rem;font-weight:730;border-radius:8px}.cta{background:var(--red);color:#26070b;border:1px solid var(--red);box-shadow:0 6px 26px #f54b5540}.cta:hover{background:#ff8992;color:#26070b}.ghost{border:1px solid var(--edge)}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px}.eyebrow{display:flex;align-items:center;gap:9px;color:var(--red);margin-bottom:10px}.eyebrow::before{content:"";width:13px;border-top:2px solid currentColor}
 .gallery{padding-block:12px 44px}.gallery-head{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:12px}.gallery h2{font-size:clamp(1.5rem,3vw,2.4rem);line-height:1.05;letter-spacing:-.045em}.gallery .eyebrow{margin-bottom:5px}.gallery-help{margin-top:5px;color:var(--muted);font-size:.82rem}.gallery-actions,.indices{display:flex;gap:6px;align-items:center}.gallery-actions{flex-shrink:0}.ctrl{padding:0 9px;min-width:44px;min-height:44px;display:inline-grid;place-items:center;background:var(--panel);color:var(--paper);border:1px solid var(--edge);font-size:1.25rem}.ctrl:hover:not(:disabled){color:var(--red);border-color:var(--red)}.count{font:650 .76rem/1 var(--mono);min-width:59px;text-align:center;color:var(--red);white-space:nowrap}
 .reel{box-sizing:border-box;list-style:none;padding:0 0 8px;margin:0;display:grid;grid-auto-flow:column;grid-auto-columns:100%;gap:12px;position:relative;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-inline:contain;scrollbar-color:#9b3044 #1b1115}.slide{min-width:0;border:1px solid var(--edge);background:#130e12;scroll-snap-align:start}.slide>a{display:block;background:#0d0a0c}.slide>a:focus-visible{outline-offset:-3px}.slide img{width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;user-select:none}.caption{min-height:44px;padding:9px 13px;border-top:1px solid var(--edge);display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap;font-size:.81rem}.caption span{color:var(--muted)}.indices{flex-wrap:wrap;margin-top:11px}.index-link{display:inline-grid;place-items:center;min-width:44px;min-height:44px;border:1px solid var(--edge);background:#1b1115;text-decoration:none;color:var(--muted);font:650 .78rem var(--mono)}.index-link[aria-current=true]{border-color:var(--red);color:var(--red);background:#38131e}
 .section{padding-block:44px;border-top:1px solid var(--edge)}.section h2{font-size:clamp(2rem,4vw,3.3rem);line-height:1.07;letter-spacing:-.055em}.features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:20px}.features article{padding:14px 0;border-top:2px solid #8a2237}.features p,.install p{color:var(--muted);margin-top:6px}.features h3{margin-top:7px}.key{display:inline-block;border:1px solid var(--edge);color:var(--red);font:650 .78rem var(--mono);padding:3px 6px}
@@ -26,6 +25,22 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
 @media(max-width:650px){.wrap{width:calc(100% - 28px)}.row{min-height:54px}.nav{gap:4px 9px}.nav a{font-size:.76rem}.hero{padding-block:44px 24px}.hero-grid,.install{grid-template-columns:1fr}.hero h1{font-size:clamp(3rem,13.3vw,5.25rem)}.hero-copy{padding:9px 0 0 12px;max-width:39ch}.drips{width:98vw}.gallery{padding-bottom:29px}.gallery-head{align-items:center}.reel{grid-auto-columns:91%;gap:7px;padding-right:9%}.gallery-help{max-width:26ch}.caption{min-height:61px;gap:1px;display:block;padding:7px 8px}.caption span{display:block;font-size:.74rem}.indices{gap:4px}.features{grid-template-columns:1fr;gap:8px}.features article{padding:10px 0}.section{padding-block:30px}.install{gap:17px}}
 @media(max-width:360px){.row{flex-wrap:wrap;gap:0}.brand{min-height:36px}.hero h1{font-size:clamp(2.65rem,13vw,4rem)}.gallery-actions{gap:2px}.count{min-width:44px}}
 @media(prefers-reduced-motion:reduce){.drips .drop{animation:none}}
+
+:root{--black:#100c0f;--panel:#1a1318;--edge:#4a3139;--red:#ff747a}
+.site-head,.header{background:#120e11}.hero{position:relative;isolation:isolate;overflow:hidden;text-align:center;padding-block:37px 38px}.hero-inner{position:relative;z-index:1}.halo{--hx:50%;--hy:56%;position:absolute;inset:0;pointer-events:none;z-index:-1;background:radial-gradient(ellipse at var(--hx) var(--hy),#9e203c92 0%,#4513257a 32%,transparent 73%),linear-gradient(180deg,#100c0f 0%,#180e19 57%,#100c0f 100%)}
+.halo::after{content:"";position:absolute;inset:18% -20% -15%;background:repeating-linear-gradient(90deg,transparent 0 47px,#faaaa919 48px,transparent 49px),repeating-linear-gradient(0deg,transparent 0 47px,#faaaa919 48px,transparent 49px);mask-image:radial-gradient(ellipse at var(--hx) 54%,#000,transparent 56%);transform:perspective(540px) rotateX(38deg);transform-origin:center 67%;opacity:.48}
+.hero-intro{display:grid;justify-items:center}.hero-mark{display:grid;place-items:center;width:52px;height:52px;border-radius:13px;border:1px solid #aa475d;background:linear-gradient(150deg,#552137,#2d1823);color:#ffb6bb;box-shadow:0 8px 44px #f6435135}
+.hero h1{font-size:clamp(3.55rem,9vw,6.45rem);line-height:.98;font-weight:790;letter-spacing:-.088em;margin:8px 0 7px}.hero h1 span{color:var(--red);text-shadow:0 0 32px #ff5b7384}
+.hero-subtitle{font-size:clamp(1.16rem,3.8vw,1.58rem);font-weight:680;letter-spacing:-.03em}.hero-description{color:var(--muted);max-width:45ch;margin-top:5px;font-size:.96rem}.hero .actions{justify-content:center;margin-top:14px}.hero-version{color:#d8b8c2;font-size:.66rem;margin-top:11px}
+.product{max-width:900px;margin:26px auto 0}.product-frame{position:relative;display:block;padding:5px;border:1px solid #b985944f;border-radius:12px;background:linear-gradient(145deg,#623146,#221720 45%,#452033);box-shadow:0 10px 38px #0009,0 0 56px #ed4e6838;overflow:hidden}
+.product-frame img{display:block;width:100%;height:auto;border-radius:7px}.product-frame::after{content:"";pointer-events:none;position:absolute;inset:0;border-radius:inherit;background:radial-gradient(ellipse at var(--mx,57%) var(--my,5%),#ff859044,transparent 53%);opacity:.4}.product-frame:hover::after{opacity:.62}.product figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);margin:10px 3px 0;text-align:left;font-size:.82rem}.product figcaption a{color:var(--red)}.product figcaption .mono{font-size:.65rem}
+.stories{display:grid;gap:24px;padding-top:37px}.section-lead{max-width:42ch}.story{display:grid;grid-template-columns:minmax(0,.78fr) minmax(0,1.22fr);gap:clamp(16px,5vw,62px);align-items:center;padding:16px 0;border-top:1px solid var(--edge)}.story.alternates{grid-template-columns:minmax(0,1.22fr) minmax(0,.78fr)}.story.alternates>div{order:2}.story h3{margin:8px 0 6px;font-size:clamp(1.35rem,3vw,2.1rem);letter-spacing:-.043em;line-height:1.12;text-wrap:balance}.story p,.shortcut-note p{color:var(--muted)}.story-shot{display:block;border:1px solid var(--edge);border-radius:8px;overflow:hidden;box-shadow:0 10px 40px #0005}.story-shot:hover{border-color:var(--red)}.story-shot img{width:100%;height:auto}.shortcut-note{display:flex;align-items:center;gap:12px}.shortcut-note strong{color:var(--paper)}.gallery{border-top:1px solid var(--edge);padding-top:37px}.slide,.box{border-radius:6px;overflow:hidden}.index-link,.ctrl,.copy{border-radius:6px}
+@media (prefers-reduced-motion:no-preference){.halo{animation:light-in 1.65s ease-out both}.product-frame{animation:frame-in .9s .08s cubic-bezier(.15,.65,.27,1) both}.product-frame::after,.story-shot{transition:opacity .25s,border-color .2s}}@keyframes light-in{from{opacity:.26}to{opacity:1}}@keyframes frame-in{from{transform:translateY(12px)}to{transform:none}}
+@media(max-width:650px){.hero{padding-block:26px 26px}.hero h1{font-size:clamp(3.55rem,15.2vw,5.25rem);margin-block:5px}.hero-mark{width:44px;height:44px;border-radius:11px}.hero-mark svg{width:25px}.hero-description{font-size:.87rem}.hero .actions{margin-top:11px}.product{margin-top:19px}.product-frame{padding:3px;border-radius:8px}.product-frame img{border-radius:5px}.product figcaption{font-size:.76rem}.stories{padding-top:27px;gap:16px}.story,.story.alternates{grid-template-columns:1fr;gap:13px;padding:13px 0 4px}.story.alternates>div{order:0}.story p,.shortcut-note p{font-size:.89rem}.gallery{padding-top:29px}}
+
+.signal{position:absolute;z-index:-1;pointer-events:none;width:min(1430px,124%);max-width:none;left:50%;top:32%;transform:translateX(-50%);opacity:.59;overflow:visible}
+@media (prefers-reduced-motion:no-preference){.signal path{stroke-dasharray:1600;animation:draw-signal 1.65s ease-out both}.signal path:nth-child(2){animation-delay:.11s}.signal path:nth-child(3){animation-delay:.22s}}@keyframes draw-signal{from{stroke-dashoffset:1600;opacity:.1}to{stroke-dashoffset:0;opacity:1}}
+@media(max-width:650px){.signal{width:180%;top:40%;opacity:.55}}
 </style>
 </head>
 <body id="top">
@@ -35,15 +50,39 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
 <nav class="nav" aria-label="Разделы"><a href="#screenshots">Галерея</a><a href="#features">Что умеет</a><a href="#install">Запуск</a><a href="https://github.com/wiseakk/Volna">GitHub</a></nav>
 </div></header>
 <main id="content">
-<section class="hero" aria-labelledby="headline">
-<svg class="drips" aria-hidden="true" viewBox="0 0 920 205"><path class="drop" fill="currentColor" d="M0 0H920V12c-29 1-41-1-58 6-15 7-16 21-27 21-15 0-5-26-26-27-14 0-18 17-22 33-4 17-15 16-18 4-4-18-1-29-20-32-18-3-24 19-28 37-3 15-1 35-12 37-10 3-12-11-10-25 3-29-6-44-24-47-21-3-28 2-38 12-10 11-27 11-39 4-17-10-27 7-29 22-2 12 3 41-14 41-13 0-11-17-10-33 2-21-8-28-19-27-10 1-11 20-16 26-8 9-16 1-20-13-4-17-20-28-41-23-18 5-20 27-22 40-3 16-1 48-16 51-12 2-13-17-11-28 3-26-5-52-28-53-24-1-41-2-55-8-16-8-30-9-53-6-24 3-44-7-68-10C117 4 59 12 0 4Z"/><path class="drop" fill="#f25768" opacity=".52" d="M889 53c0 12-7 18-14 14-7-4-4-13 2-23l10-17c0 9 2 17 2 26Z M629 94c-1 13-5 19-12 16-8-3-7-12-3-22l13-27c-1 10 3 23 2 33Z M398 158c0 10-7 18-14 14-7-4-4-12 3-22l9-13c0 8 2 15 2 21Z"/><path class="drop" fill="#560f2b" opacity=".65" d="M920 2v88c-18 5-20-5-22-20-2-17-15-28-37-35L770 2Z"/></svg>
-<div class="wrap hero-grid">
-<div><p class="eyebrow mono">Volna / плеер для Linux</p><h1 id="headline">Убийца скучных <span>плееров.</span></h1></div>
-<div class="hero-copy"><p>Твоя музыкальная библиотека, обложки, Focus и живой спектр. Прямо в терминале.</p><div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Релиз для Linux</a><a class="ghost" href="#install">Запуск</a></div><p class="mono">v0.2.1 / x86_64 / mpv</p></div>
+<section class="hero" id="hero" aria-labelledby="headline">
+<div class="halo" aria-hidden="true"></div>
+<svg class="signal" viewBox="0 0 1300 320" fill="none" aria-hidden="true"><defs><linearGradient id="signal-ink"><stop stop-color="#f84e6f" stop-opacity="0"/><stop offset=".23" stop-color="#e75a79" stop-opacity=".85"/><stop offset=".63" stop-color="#fd91a5" stop-opacity=".7"/><stop offset="1" stop-color="#fd7895" stop-opacity="0"/></linearGradient></defs><g stroke="url(#signal-ink)"><path d="M-50 237C193 232 166 62 334 84c101 13 145 146 275 107C821 128 860 11 1004 52c94 27 131 103 346 55"/><path d="M-50 251C193 246 166 76 334 98c101 13 145 146 275 107C821 142 860 25 1004 66c94 27 131 103 346 55"/><path d="M-50 265C193 260 166 90 334 112c101 13 145 146 275 107C821 156 860 39 1004 80c94 27 131 103 346 55"/></g></svg>
+<div class="wrap hero-inner">
+<div class="hero-intro">
+<span class="hero-mark" aria-hidden="true"><svg width="32" height="24" viewBox="0 0 28 20" fill="none"><path d="M1 10h4l3-6 4 13 5-14 3 10 3-3h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+<h1 id="headline">Volna<span>.</span></h1>
+<p class="hero-subtitle">Музыка в терминале Linux</p>
+<p class="hero-description">Своя библиотека, обложки и живой спектр. Без аккаунта.</p>
+<div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Скачать Volna</a><a class="ghost" href="#install">Как запустить</a></div>
+<p class="hero-version mono">v0.2.1 · Linux / x86_64</p>
+</div>
+<figure class="product">
+<a class="product-frame" href="#screenshots" aria-label="Смотреть все девять скриншотов Volna">
+<img src="./gallery/albums.webp" width="1440" height="810" alt="Volna в терминале: сетка обложек альбомов из локальной библиотеки" decoding="async" fetchpriority="high">
+</a>
+<figcaption><span class="mono">Volna / в терминале</span><a href="#screenshots">Все 9 скриншотов</a></figcaption>
+</figure>
 </div>
 </section>
+<section class="wrap section stories" id="features" aria-labelledby="feature-title">
+<div class="section-lead"><p class="eyebrow mono">01 / Как это выглядит</p><h2 id="feature-title">От альбома к одному треку</h2></div>
+<article class="story" id="focus"><div>
+<span class="key">f</span><h3>Один трек. Остальное уходит с экрана.</h3>
+<p>Режим Focus оставляет обложку, управление и визуализатор. Тема From cover подбирает цвета по обложке. Синхронный текст появляется, если у трека он доступен.</p>
+</div><a class="story-shot" href="./gallery/focus-goddess.webp" aria-label="Увеличить снимок режима Focus"><img src="./gallery/focus-goddess.webp" width="1440" height="810" loading="lazy" decoding="async" alt="Режим Focus в тёплой палитре с визуализатором внизу"></a></article>
+<article class="story alternates"><div><span class="key">/</span><h3>Не теряйся в своей библиотеке.</h3>
+<p>Volna раскладывает локальные треки по альбомам и исполнителям. Ищи по тегам, открывай карточку альбома и собирай очередь.</p>
+</div><a class="story-shot" href="./gallery/artist.webp" aria-label="Увеличить снимок карточки альбома"><img src="./gallery/artist.webp" width="1440" height="810" loading="lazy" decoding="async" alt="Список дорожек альбома с длительностью"></a></article>
+<div class="shortcut-note"><span class="key">v</span><p><strong>Столбцы, волна или символы.</strong> Визуализатор получает сигнал от монитора выхода PipeWire-Pulse.</p></div>
+</section>
 <section class="wrap gallery" id="screenshots" aria-labelledby="gallery-title">
-<div class="gallery-head"><div><p class="eyebrow mono">01 / Галерея</p><h2 id="gallery-title">Девять кадров Volna</h2><p class="gallery-help">Листай вбок. Нажми на кадр, чтобы увеличить.</p></div><div class="gallery-actions" id="gallery-controls" hidden><button type="button" class="ctrl" id="prev" aria-label="Предыдущий кадр">‹</button><span class="count" id="count" role="status">01 / 09</span><button type="button" class="ctrl" id="next" aria-label="Следующий кадр">›</button></div></div>
+<div class="gallery-head"><div><p class="eyebrow mono">02 / Галерея</p><h2 id="gallery-title">Девять кадров Volna</h2><p class="gallery-help">Листай вбок. Нажми на кадр, чтобы увеличить.</p></div><div class="gallery-actions" id="gallery-controls" hidden><button type="button" class="ctrl" id="prev" aria-label="Предыдущий кадр">‹</button><span class="count" id="count" role="status">01 / 09</span><button type="button" class="ctrl" id="next" aria-label="Следующий кадр">›</button></div></div>
 <ul class="reel" id="reel" aria-label="Скриншоты из терминала" tabindex="0"><li class="slide" id="shot-1"><a href="./gallery/albums.webp" data-shot="0" aria-label="Увеличить кадр: Альбомы"><img width="1440" height="810" src="./gallery/albums.webp" alt="Сетка обложек локальной библиотеки" decoding="async" fetchpriority="high"></a><p class="caption"><b>Альбомы</b><span>Сетка обложек локальной библиотеки</span></p></li>
 <li class="slide" id="shot-2"><a href="./gallery/focus-sunday.webp" data-shot="1" aria-label="Увеличить кадр: Focus · циан"><img width="1440" height="810" src="./gallery/focus-sunday.webp" alt="Цвета обложки меняют тему Focus" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · циан</b><span>Цвета обложки меняют тему Focus</span></p></li>
 <li class="slide" id="shot-3"><a href="./gallery/focus-goddess.webp" data-shot="2" aria-label="Увеличить кадр: Focus · янтарь"><img width="1440" height="810" src="./gallery/focus-goddess.webp" alt="Режим Focus в другой палитре" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · янтарь</b><span>Режим Focus в другой палитре</span></p></li>
@@ -54,14 +93,6 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
 <li class="slide" id="shot-8"><a href="./gallery/tracks.webp" data-shot="7" aria-label="Увеличить кадр: Треки"><img width="1440" height="810" src="./gallery/tracks.webp" alt="Таблица треков с исполнителями и длительностью" decoding="async" loading="lazy"></a><p class="caption"><b>Треки</b><span>Таблица треков с исполнителями и длительностью</span></p></li>
 <li class="slide" id="shot-9"><a href="./gallery/crate-mix.webp" data-shot="8" aria-label="Увеличить кадр: Crate Mix"><img width="1440" height="923" src="./gallery/crate-mix.webp" alt="Случайная подборка внутри Volna" decoding="async" loading="lazy"></a><p class="caption"><b>Crate Mix</b><span>Случайная подборка внутри Volna</span></p></li></ul>
 <nav class="indices" aria-label="Номер скриншота"><a href="#shot-1" aria-current="true" aria-label="Кадр 1: Альбомы" class="index-link">01</a><a href="#shot-2" aria-label="Кадр 2: Focus · циан" class="index-link">02</a><a href="#shot-3" aria-label="Кадр 3: Focus · янтарь" class="index-link">03</a><a href="#shot-4" aria-label="Кадр 4: Focus · спектр" class="index-link">04</a><a href="#shot-5" aria-label="Кадр 5: Focus · узкое окно" class="index-link">05</a><a href="#shot-6" aria-label="Кадр 6: Альбом изнутри" class="index-link">06</a><a href="#shot-7" aria-label="Кадр 7: Библиотека" class="index-link">07</a><a href="#shot-8" aria-label="Кадр 8: Треки" class="index-link">08</a><a href="#shot-9" aria-label="Кадр 9: Crate Mix" class="index-link">09</a></nav>
-</section>
-<section class="wrap section" id="features" aria-labelledby="feature-title">
-<p class="eyebrow mono">02 / Возможности</p><h2 id="feature-title">Всё под рукой</h2>
-<div class="features">
-<article><span class="key">/</span><h3>Найти трек</h3><p>Альбомы, исполнители и поиск по тегам. Для своей библиотеки аккаунт не нужен.</p></article>
-<article id="focus"><span class="key">f</span><h3>Перейти в Focus</h3><p>Обложка, управление и синхронный текст, если он доступен. Тема From cover берёт цвета из обложки.</p></article>
-<article><span class="key">v</span><h3>Переключить спектр</h3><p>Столбцы, волна и движущиеся символы. Для визуализации нужен PipeWire-Pulse с монитором выхода.</p></article>
-</div>
 </section>
 <section class="wrap section install" id="install" aria-labelledby="install-title">
 <div><p class="eyebrow mono">03 / Установка</p><h2 id="install-title">Первый запуск</h2><p>Linux x86_64, glibc 2.43+ и <code>mpv</code>. Скачай архив и <code>SHA256SUMS.txt</code> в одну папку.</p><div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Страница релиза</a><a class="ghost" href="https://github.com/wiseakk/Volna#сборка-из-исходников">Из исходников</a></div></div>
@@ -102,6 +133,28 @@ dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% -
     showState(i);
     reel.scrollTo({left:offset(i),behavior:reduce.matches ? "auto" : "smooth"});
   }
+  const hero = get("hero"), halo = hero.querySelector(".halo"), frameLink = hero.querySelector(".product-frame");
+  const fine = matchMedia("(hover: hover) and (pointer: fine)");
+  let fx = 0;
+  hero.addEventListener("pointermove", e => {
+    if (reduce.matches || !fine.matches) return;
+    if (fx) cancelAnimationFrame(fx);
+    const x = e.clientX, y = e.clientY;
+    fx = requestAnimationFrame(() => {
+      fx = 0;
+      const r = hero.getBoundingClientRect();
+      const f = frameLink.getBoundingClientRect();
+      halo.style.setProperty("--hx", ((x-r.left)/r.width*100).toFixed(0) + "%");
+      halo.style.setProperty("--hy", ((y-r.top)/r.height*100).toFixed(0) + "%");
+      frameLink.style.setProperty("--mx", ((x-f.left)/f.width*100).toFixed(0) + "%");
+      frameLink.style.setProperty("--my", ((y-f.top)/f.height*100).toFixed(0) + "%");
+    });
+  }, {passive:true});
+  hero.addEventListener("pointerleave", () => {
+    if (fx) { cancelAnimationFrame(fx); fx=0; }
+    halo.removeAttribute("style");
+    frameLink.removeAttribute("style");
+  });
   reel.addEventListener("scroll", () => {
     if (frame) return;
     frame = requestAnimationFrame(() => {
