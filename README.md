@@ -2,32 +2,52 @@
  
 <img src="docs/volna-mark.svg" width="72" alt="Volna">
 
-**Музыкальный плеер для Linux, который живёт в терминале.** Дай ему папку с музыкой: Volna соберёт библиотеку, разложит её по альбомам и исполнителям и запустит выбранный трек через mpv. Для библиотеки аккаунт, подписка и сервер не нужны; каталог Яндекс Музыки и Soulseek подключаются по желанию.
+**Музыкальный плеер для терминала: Linux, Windows и macOS.** Дай ему папку с музыкой: Volna соберёт библиотеку, разложит её по альбомам и исполнителям и запустит выбранный трек через mpv. Для библиотеки аккаунт, подписка и сервер не нужны; каталог Яндекс Музыки и Soulseek подключаются по желанию.
 
-[Скачать для Linux x86_64](https://github.com/wiseakk/Volna/releases/tag/v0.2.1) · [Сайт](https://wiseakk.github.io/Volna/) · [Первый запуск](#первый-запуск) · [English quick start](#english-quick-start)
+[Скачать](https://github.com/wiseakk/Volna/releases/latest) · [Сайт](https://wiseakk.github.io/Volna/) · [Первый запуск](#первый-запуск) · [English quick start](#english-quick-start)
 
 ![Библиотека Volna в терминале](docs/volna-library.png)
 
 ## Первый запуск
 
-**Готовая сборка 0.2.1:** Linux x86_64 с glibc **2.43 или новее**. Для воспроизведения нужен `mpv` в PATH. На Arch/CachyOS его можно установить командой `sudo pacman -S --needed mpv`. Если у тебя другая архитектура или более старая glibc, выбери [сборку из исходников](#сборка-из-исходников) вместо этого архива.
+**Готовые сборки 0.3.0** (x86_64):
 
-1. Со [страницы релиза](https://github.com/wiseakk/Volna/releases/tag/v0.2.1) скачай **Volna-0.2.1-linux-x86_64.tar.gz** и **SHA256SUMS.txt** в одну папку.
+- **Linux** — `Volna-0.3.0-linux-x86_64.tar.gz`, glibc **2.43 или новее**.
+- **Windows** — `Volna-0.3.0-windows-x86_64.zip`, Windows 10/11. Распакуй архив и запускай `volna.exe` из терминала (PowerShell или cmd).
+- **macOS (Intel)** — `Volna-0.3.0-macos-x86_64.tar.gz`, macOS 11+.
+
+Во всех сборках для воспроизведения нужен `mpv` в PATH:
+
+| Система | mpv | curl | ffmpeg |
+| --- | --- | --- | --- |
+| Arch/CachyOS | `sudo pacman -S --needed mpv` | уже есть | `sudo pacman -S --needed ffmpeg` |
+| Debian/Ubuntu | `sudo apt install mpv` | уже есть | `sudo apt install ffmpeg` |
+| Fedora | `sudo dnf install mpv` | уже есть | `sudo dnf install ffmpeg` |
+| Windows | `winget install mpv` (или [официальный сайт](https://mpv.io/installation/)) | есть в Windows 10 1803+ | `winget install Gyan.FFmpeg` |
+| macOS | `brew install mpv` | уже есть | `brew install ffmpeg` |
+
+`curl` нужен каталогу Яндекса и онлайн-поиску обложек, `ffmpeg` — загрузке FLAC из Яндекса (распаковка потока); без них библиотека, плеер и Soulseek работают как обычно. Если у Linux-сборки другая архитектура или более старая glibc, выбери [сборку из исходников](#сборка-из-исходников).
+
+1. Со [страницы релиза](https://github.com/wiseakk/Volna/releases/latest) скачай архив для своей системы и **SHA256SUMS.txt** в одну папку.
 2. Открой терминал в этой папке. Проверь контрольную сумму и распакуй архив:
 
    ```sh
+   # Linux / macOS
    sha256sum -c SHA256SUMS.txt &&
-     tar -xzf Volna-0.2.1-linux-x86_64.tar.gz &&
-     cd Volna-0.2.1-linux-x86_64
+     tar -xzf Volna-0.3.0-*-x86_64.tar.gz &&
+     cd Volna-0.3.0-*-x86_64
    ```
 
-3. Запусти плеер. Без аргументов он ищет музыку в `~/Music`; для другого каталога подставь его путь:
+   На Windows: `certutil -hashfile Volna-0.3.0-windows-x86_64.zip SHA256` (сравни со строкой из SHA256SUMS.txt) и распакуй архив любым способом.
+
+3. Запусти плеер. Без аргументов он ищет музыку в `~/Music` (Windows: `%USERPROFILE%\Music`); для другого каталога подставь его путь:
 
    ```sh
-   ./volna "$HOME/Music"
+   ./volna "$HOME/Music"              # Linux / macOS
+   volna.exe "C:\Users\you\Music"     # Windows
    ```
 
-   Для ярлыка в меню приложений запусти из распакованной папки `./install.sh` **без sudo**.
+   Для ярлыка в меню приложений на Linux запусти из распакованной папки `./install.sh` **без sudo**.
 
 Выбери трек стрелками и нажми **Enter**. Клавиша **Space** ставит на паузу, **/** ищет по библиотеке (название, исполнитель, альбом, жанр). Папка из командной строки действует только на этот запуск. Чтобы сохранить её, нажми **5 → Add music folder…**. Сканируются MP3, FLAC, WAV, OGG/OGA, Opus, M4A, AAC, ALAC, AIFF, APE и WavPack при поддержке контейнера в Lofty. Volna читает теги, но не переписывает музыку.
 
@@ -37,10 +57,10 @@
 
 ![Режим Focus: текст с таймкодами и символьный визуализатор](docs/volna-focus.png)
 
-- **Хочешь видеть бас?** В Focus нажимай **v**: столбцы, цельная волна, движущиеся символы или выключено. Для этого нужны `pactl`, `parec`, GNU `timeout` и локальный PipeWire-Pulse с монитором выхода. Визуализатор видит звук всего выхода, не только плеера.
+- **Хочешь видеть бас?** В Focus нажимай **v**: столбцы, цельная волна, движущиеся символы или выключено. Это работает только на Linux: нужны `pactl`, `parec`, GNU `timeout` и локальный PipeWire-Pulse с монитором выхода. Визуализатор видит звук всего выхода, не только плеера.
 - **Собираешь очередь на вечер?** Нажми **a** на треке, альбоме или исполнителе, затем **4**. В очереди **J / K** перемещают выбранный трек. Volna сохраняет очередь и позицию между запусками.
 - **Не любишь резкий стык?** В **5 → Crossfade** выбери **1–3 с**: при автоматическом переходе конец текущего трека перекроется с началом следующего. По умолчанию выключено. Ручной переход и короткие треки переключаются без наложения.
-- **Управляешь музыкой с панели рабочего стола?** Volna отдаёт название, исполнителя и доступную обложку через MPRIS и принимает команды плеера. Нужны пользовательская сессия D-Bus и Python 3 с Gio/PyGObject. Если их нет, сам плеер продолжает работать.
+- **Управляешь музыкой с панели рабочего стола?** Только на Linux: Volna отдаёт название, исполнителя и доступную обложку через MPRIS и принимает команды плеера. Нужны пользовательская сессия D-Bus и Python 3 с Gio/PyGObject. Если их нет, сам плеер продолжает работать.
 
 ### Crate Mix · экспериментальная ветка
 
@@ -61,7 +81,7 @@
 - **Missing** означает отсутствие совпадения. **Ctrl+D** импортирует локальный оригинал из стандартной папки Luna в XDG, обычно `~/.local/share/luna-mod/Downloads`. Чтобы выбрать другой архив, укажи абсолютный путь в `VOLNA_LUNA_DIR`. Volna копирует выбранный файл в первую музыкальную папку, проверяет копию через `flac -t` и публикует её под исходным именем, если оно свободно. Нужна поддержка жёстких ссылок в целевой папке. Оригинальные теги сохраняются.
 - **Ctrl+E** проверяет локальные совпадения по ID и создаёт `playlist.m3u8` и `report.tsv` внутри отдельной папки в `${XDG_DATA_HOME:-$HOME/.local/share}/volna/yandex/`. Порядок и повторы сохраняются. Проверка большого плейлиста выполняется в фоне и может занять время.
 
-Для проверки и импорта нужен пакет `flac`. Проверка подтверждает целостность потока, а сведения о происхождении берутся из тегов. Каталог использует публичные метаданные Яндекса; импорт берёт аудио из локальной папки, а **Ctrl+W** скачивает трек напрямую из Яндекса (см. ниже).
+Для проверки и импорта желателен пакет `flac`: проверка подтверждает целостность потока, а сведения о происхождении берутся из тегов. Если утилиты `flac` нет, Volna пропустит побайтовую проверку, но всё остальное (теги, Luna ID, длительность) выполнится. Каталог использует публичные метаданные Яндекса; импорт берёт аудио из локальной папки, а **Ctrl+W** скачивает трек напрямую из Яндекса (см. ниже). На Windows и macOS папку загрузок Luna задай переменной `VOLNA_LUNA_DIR` (абсолютный путь), например `%APPDATA%\luna-mod\Downloads`.
 
 ```sh
 VOLNA_LUNA_DIR="$HOME/.local/share/luna-mod/Downloads" ./target/release/volna "$HOME/Music/Lossless"
@@ -69,16 +89,22 @@ VOLNA_LUNA_DIR="$HOME/.local/share/luna-mod/Downloads" ./target/release/volna "$
 
 **Ctrl+W** в каталоге скачивает выбранный трек напрямую из Яндекс Музыки в оригинальном качестве. Режим строгий: если Яндекс предложит только сжатую превью-версию, Volna сообщит об ошибке, а не тихо понизит качество. Звук всегда берётся как исходный FLAC: запрос подписан HMAC-SHA256 как у десктопного клиента, поток расшифровывается AES-CTR, зеркальные ссылки перебираются по очереди (только `https`-хосты Яндекса, не более 128 МиБ на трек).
 
-Для загрузки нужен OAuth-токен вошедшего аккаунта Яндекс Музыки. Хелпер извлекает его из локального хранилища Luna Mod или любого Chromium-браузера (Chrome, Chromium, Brave, Edge, Vivaldi), где выполнен вход на music.yandex.ru:
+Для загрузки нужен OAuth-токен вошедшего аккаунта Яндекс Музыки. Извлечь его можно на любой системе командой самой Volna — из локального хранилища Luna Mod или любого Chromium-браузера (Chrome, Chromium, Brave, Edge, Vivaldi), где выполнен вход на music.yandex.ru:
+
+```sh
+volna --extract-yandex-token            # из распакованного релизного архива: ./volna --extract-yandex-token
+```
+
+Команда только читает leveldb и сохраняет токен в каталог конфигурации Volna (`~/.config/volna/yandex_token`; на Windows — `%USERPROFILE%\.config\volna\yandex_token`) с правами `0600` на Unix-системах; свой путь к базе leveldb можно передать аргументом, перезапись — флагом `--force`. На Linux есть и shell-хелпер с той же логикой:
 
 ```sh
 ./extract-yandex-token.sh               # из распакованного релизного архива
 bash packaging/extract-yandex-token.sh  # из исходников
 ```
 
-Скрипт только читает leveldb и сохраняет токен в `${XDG_CONFIG_HOME:-$HOME/.config}/volna/yandex_token` с правами `0600`; свой путь к базе можно передать аргументом, перезапись — флагом `--force`. Альтернатива — переменная окружения `VOLNA_YANDEX_TOKEN`. Если токен протух, войди в Яндекс заново (в Luna или в браузере) и повтори извлечение: Volna сообщит об отказе `401/403`.
+Альтернатива — переменная окружения `VOLNA_YANDEX_TOKEN`. Если токен протух, войди в Яндекс заново (в Luna или в браузере) и повтори извлечение: Volna сообщит об отказе `401/403`.
 
-Файл сохраняется как `Исполнитель — Название.flac`; при конфликте имён добавляется суффикс `[id]`. Папка загрузок — `soulseek_download_dir`, если она лежит внутри музыкальной библиотеки, иначе первая музыкальная папка; после записи Volna пересканирует библиотеку. Теги совпадают с тегами Luna (`encoded_by` — `Volna`, в `comment` — `Luna track ID: <id>; source: original`), поэтому трек сразу определяется в каталоге как **Local ID**. Ход загрузки виден в **F8** (байты получено) и в тостах по завершении. Нужны `curl`, `ffmpeg` и `flac`. Загрузка строго по действию пользователя: только Ctrl+W, фоновых сетевых запросов к аудио нет.
+Файл сохраняется как `Исполнитель — Название.flac`; при конфликте имён добавляется суффикс `[id]`. Папка загрузок — `soulseek_download_dir`, если она лежит внутри музыкальной библиотеки, иначе первая музыкальная папка; после записи Volna пересканирует библиотеку. Теги совпадают с тегами Luna (`encoded_by` — `Volna`, в `comment` — `Luna track ID: <id>; source: original`), поэтому трек сразу определяется в каталоге как **Local ID**. Ход загрузки виден в **F8** (байты получено) и в тостах по завершении. Нужны `curl` и `ffmpeg`; `flac` необязателен — без него побайтовая проверка пропускается. Загрузка строго по действию пользователя: только Ctrl+W, фоновых сетевых запросов к аудио нет.
 
 **F8** показывает ход передачи, очередь и последние 100 результатов сеанса. Для Soulseek статус **checked** означает, что Volna нашла новый или изменённый файл ожидаемого размера и прочитала его метаданные. Для FLAC дополнительно проверяется весь поток. **unverified** появляется, когда slskd сообщает об успехе, а Volna не может подтвердить файл. При внешнем slskd укажи его фактическую папку загрузок в настройках Volna для сверки. **failed** означает ошибку передачи или проверки. **refused** означает отказ при постановке в очередь. Стрелки выбирают строку, **Delete** убирает ожидающую задачу. При выходе очередь сбрасывается.
 
@@ -94,11 +120,13 @@ bash packaging/extract-yandex-token.sh  # из исходников
 
 Сеть Soulseek распределяет не каждый запрос: часть имён исполнителей и альбомов заблокирована на стороне сервера, поэтому поиск по ним не находит ничего. Если так происходит, Volna подскажет это в строке состояния — попробуй название трека или раздели запрос на отдельные слова.
 
-Загрузки идут в отдельную папку, которую можно задать в настройках: **5 → Soulseek downloads** (поддерживаются `~` и относительные пути; пустое значение возвращает папку по умолчанию). По умолчанию комплектный клиент складывает файлы в `${XDG_DATA_HOME:-$HOME/.local/share}/volna/downloads`. После смены папки заново подключись к встроенному клиенту через F6. Через 15 минут без прогресса Volna прекращает отслеживание пакета и переходит к следующей задаче. Сам slskd может продолжать загрузку. Для внешнего slskd папка загрузок определяется его собственным конфигом, Volna её не задаёт.
+Загрузки идут в отдельную папку, которую можно задать в настройках: **5 → Soulseek downloads** (поддерживаются `~` и относительные пути; пустое значение возвращает папку по умолчанию). По умолчанию комплектный клиент (только Linux) складывает файлы в `${XDG_DATA_HOME:-$HOME/.local/share}/volna/downloads`. После смены папки заново подключись к встроенному клиенту через F6. Через 15 минут без прогресса Volna прекращает отслеживание пакета и переходит к следующей задаче. Сам slskd может продолжать загрузку. Для внешнего slskd папка загрузок определяется его собственным конфигом, Volna её не задаёт.
 
 В Linux-сборке с комплектным клиентом **F6** сначала попросит логин и пароль Soulseek. **Tab** переключает поля, **Enter** подключает, **F2** включает сохранение в системной связке ключей (нужен `secret-tool` и работающий Secret Service). Без сохранения вход действует до закрытия Volna. Если ключница недоступна, пароль не записывается в файл. Для входа под другим аккаунтом нажми **Ctrl+L** в окне поиска. Volna запускает комплектный [slskd 0.26.2](https://github.com/slskd/slskd/releases/tag/0.26.2) только после входа и закрывает вместе с плеером; веб-API слушает только loopback и защищён временным ключом. Музыкальные папки не раздаются. Для сборки из исходников на Linux x86_64 установи клиент командой `bash packaging/install-soulseek-helper.sh` (нужны `curl`, `unzip`, `sha256sum`, `setpriv`).
 
-**Продвинутый вариант:** файл `slskd.key` или `VOLNA_SLSKD_API_KEY` переключает Volna на уже работающий отдельный slskd. По умолчанию ожидается `127.0.0.1:5030`, для другого локального порта есть `VOLNA_SLSKD_PORT`. Пример для отдельного экземпляра:
+На Windows и macOS комплектного клиента нет: F6 подскажет установить отдельный slskd и передать его ключ (см. «Продвинутый вариант» ниже) — весь остальной поиск и загрузки работают как обычно.
+
+**Продвинутый вариант (любая система):** файл `slskd.key` или `VOLNA_SLSKD_API_KEY` переключает Volna на уже работающий отдельный slskd. По умолчанию ожидается `127.0.0.1:5030`, для другого локального порта есть `VOLNA_SLSKD_PORT`. Пример для отдельного экземпляра:
 
 ```yaml
 web:
@@ -111,7 +139,7 @@ web:
         cidr: 127.0.0.1/32
 ```
 
-Добавь эти параметры в существующий конфиг slskd, не заменяя его целиком. Скопируй тот же ключ одной строкой в `${XDG_CONFIG_HOME:-$HOME/.config}/volna/slskd.key`, доступ к файлу только для себя (`chmod 600`). Альтернатива для запуска из терминала: переменная `VOLNA_SLSKD_API_KEY`; для другого локального порта есть `VOLNA_SLSKD_PORT`. Не присылай ключ в чат и не добавляй его в Git. Запрос к сети Soulseek отправляется только по твоему действию: поиск — по Enter, загрузка трека — по Ctrl+D, альбома — по Ctrl+A на вкладке Tracks либо по Ctrl+D или Ctrl+A на вкладке Albums; переключатель обложек и текстов не влияет на этот ручной поиск.
+Добавь эти параметры в существующий конфиг slskd, не заменяя его целиком. Скопируй тот же ключ одной строкой в `slskd.key` каталога конфигурации Volna (`~/.config/volna/slskd.key` на Linux/macOS, `%USERPROFILE%\.config\volna\slskd.key` на Windows; на Unix-системах доступ к файлу только для себя, `chmod 600`). Альтернатива для запуска из терминала: переменная `VOLNA_SLSKD_API_KEY`; для другого локального порта есть `VOLNA_SLSKD_PORT`. Не присылай ключ в чат и не добавляй его в Git. Запрос к сети Soulseek отправляется только по твоему действию: поиск — по Enter, загрузка трека — по Ctrl+D, альбома — по Ctrl+A на вкладке Tracks либо по Ctrl+D или Ctrl+A на вкладке Albums; переключатель обложек и текстов не влияет на этот ручной поиск.
 
 ### Управление под рукой
 
@@ -134,15 +162,15 @@ web:
 
 Онлайн-поиск обложек и текстов **включён по умолчанию**. Если локально ничего не нашлось, плеер через `curl` может передать метаданные трека внешним сервисам: MusicBrainz, Cover Art Archive, iTunes Search или LRCLIB. Аудиофайл не отправляется. Покрытие зависит от каталога: текст или обложка есть не у каждого релиза. Отключение: **5 → Online covers & lyrics → Off**. Для офлайна **с первого запуска** заранее задай `online = false` на верхнем уровне `~/.config/volna/config.toml` (создай каталог и файл, если их ещё нет; существующий конфиг не заменяй).
 
-Настройки и состояние очереди хранятся в `~/.config/volna/`, индекс библиотеки и кэш в `~/.cache/volna/`. Volna учитывает `XDG_CONFIG_HOME` и `XDG_CACHE_HOME`. Проблемы с библиотекой после переноса файлов? Запусти `volna --rescan`, чтобы перечитать теги.
+Настройки и состояние очереди хранятся в `~/.config/volna/`, индекс библиотеки и кэш в `~/.cache/volna/` (на Windows — `%USERPROFILE%\.config\volna` и `%USERPROFILE%\.cache\volna`). Volna учитывает `XDG_CONFIG_HOME` и `XDG_CACHE_HOME` на всех платформах. Проблемы с библиотекой после переноса файлов? Запусти `volna --rescan`, чтобы перечитать теги.
 
 ## Сборка из исходников
 
-Linux, Rust **1.89+** и `mpv` в PATH. В Git-репозитории или распакованных исходниках:
+Linux, Windows или macOS, Rust **1.89+** и `mpv` в PATH. В Git-репозитории или распакованных исходниках:
 
 ```sh
 cargo build --release --locked
-./target/release/volna "$HOME/Music"
+./target/release/volna "$HOME/Music"    # Windows: target\release\volna.exe "C:\Users\you\Music"
 ```
 
 Для разработки:
@@ -157,9 +185,10 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ## English quick start
 
-Volna is a Linux terminal player for **your own local music**. Browse albums, search tracks, build a queue, or switch to Focus with synchronized lyrics and a live spectrum. It uses mpv for playback; no account or server is required.
+Volna is a terminal player for **your own local music** on Linux, Windows and macOS. Browse albums, search tracks, build a queue, or switch to Focus with synchronized lyrics and a live spectrum. It uses mpv for playback; no account or server is required.
 
-1. Install **mpv**, then download the [Linux x86_64 release and SHA256SUMS.txt](https://github.com/wiseakk/Volna/releases/tag/v0.2.1). The binary needs glibc **2.43+**; on older systems build from source with Rust 1.89+ and `cargo build --release --locked`.
-2. Run `sha256sum -c SHA256SUMS.txt` next to the archive. If it passes, extract the archive and run `./volna "$HOME/Music"` inside the extracted folder. Run `./install.sh` there for a user-local app launcher.
-3. **Enter** plays the selection, **/** searches, **f** opens Focus, **v** changes the visualizer, and **?** shows all controls. The visualizer needs a local PipeWire-Pulse output monitor, `pactl`, `parec` and GNU `timeout`; inline art needs a Kitty-graphics-compatible terminal.
+1. Install **mpv** (plus `ffmpeg` for Yandex downloads), then download the [release archive and SHA256SUMS.txt](https://github.com/wiseakk/Volna/releases/latest) for your system: `Volna-0.3.0-linux-x86_64.tar.gz` (glibc **2.43+**), `Volna-0.3.0-windows-x86_64.zip` or `Volna-0.3.0-macos-x86_64.tar.gz`. On older Linux systems build from source with Rust 1.89+ and `cargo build --release --locked`.
+2. Verify the archive with `sha256sum -c SHA256SUMS.txt` (Windows: `certutil -hashfile … SHA256`), extract it and run `./volna "$HOME/Music"` inside the extracted folder (`volna.exe "C:\Users\you\Music"` on Windows). Run `./install.sh` on Linux for a user-local app launcher.
+3. **Enter** plays the selection, **/** searches, **f** opens Focus, **v** changes the visualizer, and **?** shows all controls. The visualizer is Linux-only and needs a local PipeWire-Pulse output monitor, `pactl`, `parec` and GNU `timeout`; inline art needs a Kitty-graphics-compatible terminal.
 4. Artwork and lyrics are checked locally first. Online metadata lookups are on by default; turn them off at **Settings → Online covers & lyrics**, or set `online = false` in the config before first launch for offline use.
+5. Yandex downloads need a signed-in Yandex Music token: run `volna --extract-yandex-token` (works on every platform) or set `VOLNA_YANDEX_TOKEN`. Soulseek (F6) uses a bundled slskd on Linux; on Windows/macOS point Volna at your own slskd via `slskd.key` / `VOLNA_SLSKD_API_KEY` (see the Russian section for the config snippet).

@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Volna — музыкальный плеер, который живёт в терминале</title>
-<meta name="description" content="Volna: музыкальный плеер для Linux в терминале. Локальная библиотека, Focus с обложками и текстами, живой визуализатор, каталог Яндекс Музыки с загрузками и экспериментальный Soulseek.">
+<meta name="description" content="Volna: музыкальный плеер для Linux, Windows и macOS в терминале. Локальная библиотека, Focus с обложками и текстами, живой визуализатор, каталог Яндекс Музыки с загрузками и экспериментальный Soulseek.">
 <meta name="theme-color" content="#0b0f1c">
 <meta property="og:title" content="Volna — музыкальный плеер в терминале">
-<meta property="og:description" content="Локальная библиотека, Focus, визуализатор, загрузки из каталога Яндекс Музыки и Soulseek. Linux x86_64.">
+<meta property="og:description" content="Локальная библиотека, Focus, визуализатор, загрузки из каталога Яндекс Музыки и Soulseek. Linux, Windows и macOS.">
 <meta property="og:image" content="https://wiseakk.github.io/Volna/volna-library.png">
 <style>
   :root {
@@ -287,7 +287,7 @@
       исполнителям и запустит выбранный трек через mpv. Для библиотеки аккаунт, подписка и сервер
       не нужны.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/wiseakk/Volna/releases/latest">Скачать для Linux x86_64</a>
+      <a class="btn primary" href="https://github.com/wiseakk/Volna/releases/latest">Скачать</a>
       <a class="btn ghost" href="https://github.com/wiseakk/Volna#readme">Читать README</a>
     </div>
 
@@ -410,21 +410,25 @@
 
   <section id="start">
     <h2 class="reveal">Первый запуск</h2>
-    <p class="lede reveal">Готовая сборка — Linux x86_64, glibc 2.43+. Нужен mpv в PATH.</p>
+    <p class="lede reveal">Готовые сборки — Linux x86_64 (glibc 2.43+), Windows 10/11 x86_64 и macOS Intel x86_64. Нужен mpv в PATH.</p>
     <ol class="steps reveal">
-      <li>Скачай <b>Volna-0.2.1-linux-x86_64.tar.gz</b> и <b>SHA256SUMS.txt</b>
+      <li>Скачай архив для своей системы и <b>SHA256SUMS.txt</b>
         со <a href="https://github.com/wiseakk/Volna/releases/latest">страницы релиза</a> в одну папку.</li>
       <li>Проверь сумму и распакуй архив:
-        <div class="code"><pre>sha256sum -c SHA256SUMS.txt &amp;&amp;
-tar -xzf Volna-0.2.1-linux-x86_64.tar.gz
-cd Volna-0.2.1-linux-x86_64</pre></div></li>
+        <div class="code"><pre># Linux / macOS
+sha256sum -c SHA256SUMS.txt &amp;&amp;
+tar -xzf Volna-0.3.0-*-x86_64.tar.gz
+cd Volna-0.3.0-*-x86_64
+# Windows: certutil -hashfile …zip SHA256, затем распакуй архив</pre></div></li>
       <li>Запусти плеер и выбери трек стрелками, <b>Enter</b> — воспроизведение:
-        <div class="code"><pre>./volna "$HOME/Music"</pre></div>
-        Для ярлыка в меню приложений запусти <code>./install.sh</code> без sudo.</li>
+        <div class="code"><pre>./volna "$HOME/Music"          # Linux / macOS
+volna.exe "C:\Users\you\Music" # Windows</pre></div>
+        Для ярлыка в меню приложений на Linux запусти <code>./install.sh</code> без sudo.</li>
     </ol>
-    <p class="req reveal">Загрузки и импорт: <code>curl</code>, <code>ffmpeg</code>, <code>flac</code>.
-      Токен Яндекса извлекает <code>extract-yandex-token.sh</code> из хранилища Luna Mod
-      или Chromium-браузера. Сборка из исходников: Rust 1.89+, <code>cargo build --release --locked</code>.</p>
+    <p class="req reveal">Загрузки: <code>curl</code> и <code>ffmpeg</code>; <code>flac</code> необязателен.
+      Токен Яндекса извлекает команда <code>volna --extract-yandex-token</code> (любая система)
+      из хранилища Luna Mod или Chromium-браузера.
+      Сборка из исходников: Rust 1.89+, <code>cargo build --release --locked</code>.</p>
   </section>
 
   <footer>
@@ -438,7 +442,7 @@ cd Volna-0.2.1-linux-x86_64</pre></div></li>
         d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60"/>
     </svg>
     <div class="wrap foot-inner">
-      <span>Volna 0.2.1</span>
+      <span>Volna 0.3.0</span>
       <a href="https://github.com/wiseakk/Volna">GitHub</a>
       <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
       <a href="https://github.com/wiseakk/Volna#readme">README</a>

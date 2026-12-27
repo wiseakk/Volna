@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+            archive: tar.gz
+          - os: windows-latest
+            platform: windows-x86_64
+            archive: zip
+          - os: macos-15-intel
+            platform: macos-x86_64
+            archive: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cargo build --release --locked
+      - name: Stage archive (Linux / macOS)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          stage="Volna-$ver-${{ matrix.platform }}"
+          mkdir -p "$stage/docs"
+          cp target/release/volna "$stage/volna"
+          cp README.md THIRD_PARTY_NOTICES.md "$stage/"
+          cp docs/volna-mark.svg "$stage/volna.svg"
+          cp docs/index.html docs/volna-mark.svg docs/volna-library.png \
+            docs/volna-focus.png docs/volna-crate-mix.png "$stage/docs/"
+          cp -r third_party_licenses "$stage/"
+          cp packaging/extract-yandex-token.sh packaging/install-soulseek-helper.sh \
+            packaging/install.sh "$stage/"
+          chmod +x "$stage/extract-yandex-token.sh" "$stage/install-soulseek-helper.sh" \
+            "$stage/install.sh"
+          tar -czf "$stage.tar.gz" "$stage"
+          if [ "${{ matrix.os }}" = "macos-15-intel" ]; then
+            shasum -a 256 "$stage.tar.gz" > "$stage.tar.gz.sha256"
+          else
+            sha256sum "$stage.tar.gz" > "$stage.tar.gz.sha256"
+          fi
+      - name: Stage archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:GITHUB_REF_NAME.Substring(1)
+          $stage = "Volna-$ver-${{ matrix.platform }}"
+          New-Item -ItemType Directory "$stage", "$stage/docs" | Out-Null
+          Copy-Item target/release/volna.exe "$stage/volna.exe"
+          Copy-Item README.md, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item docs/volna-mark.svg "$stage/volna.svg"
+          Copy-Item docs/index.html, docs/volna-mark.svg, docs/volna-library.png, `
+            docs/volna-focus.png, docs/volna-crate-mix.png "$stage/docs/"
+          Copy-Item -Recurse third_party_licenses "$stage/"
+          Compress-Archive -Path $stage -DestinationPath "$stage.zip"
+          $hash = (Get-FileHash "$stage.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $stage.zip" | Set-Content -NoNewline "$stage.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Volna-${{ matrix.platform }}
+          path: |
+            Volna-*.${{ matrix.archive }}
+            Volna-*.${{ matrix.archive }}.sha256
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Volna-*
+          merge-multiple: true
+      - name: Collect checksums
+        run: |
+          cat Volna-*.sha256 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: |
+            Volna ships Windows and macOS (Intel) builds next to Linux.
+
+            - **Windows x86_64** and **macOS Intel x86_64** binaries: mpv
+              playback now talks over a Windows named pipe, library caching
+              and file permissions adapt to each platform.
+            - New `volna --extract-yandex-token` CLI finds the Yandex Music
+              token in Luna Mod / Chromium storage on every platform (no
+              bash needed).
+            - Soulseek: the bundled slskd stays Linux-only; an external
+              slskd (`slskd.key` / `VOLNA_SLSKD_API_KEY`) works on all
+              platforms, and F6 explains the setup where the bundled client
+              is unavailable.
+            - Yandex downloads no longer require the `flac` binary: tag,
+              Luna ID and duration checks still run; byte-level verification
+              is skipped when the tool is missing.
+            - `ffmpeg` remains required for Yandex downloads; `curl` for
+              catalogue lookups and online art.
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          gh release create "${GITHUB_REF_NAME}" \
+            Volna-"$ver"-linux-x86_64.tar.gz \
+            Volna-"$ver"-windows-x86_64.zip \
+            Volna-"$ver"-macos-x86_64.tar.gz \
+            SHA256SUMS.txt \
+            --title "Volna $ver" \
+            --notes "$RELEASE_NOTES"
