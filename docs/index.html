@@ -3,131 +3,92 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Volna — твоя музыка в терминале Linux</title>
-<meta name="description" content="Volna — плеер для локальной музыки в терминале Linux. Библиотека, очередь, обложки, синхронные тексты и визуализатор.">
-<meta name="theme-color" content="#f5f0e5">
+<title>Volna / Музыкальный плеер для Linux</title>
+<meta name="description" content="Volna — терминальный плеер для Linux. Локальная библиотека, обложки, очередь, Focus и визуализатор.">
+<meta name="theme-color" content="#0c0d10">
 <link rel="canonical" href="https://wiseakk.github.io/Volna/">
 <link rel="icon" href="./volna-mark.svg" type="image/svg+xml">
-<meta property="og:title" content="Volna — твоя музыка в терминале Linux">
-<meta property="og:description" content="Папка с треками, терминал и Volna. Без аккаунта.">
 <meta property="og:type" content="website">
+<meta property="og:title" content="Volna / Музыкальный плеер для Linux">
+<meta property="og:description" content="Локальная библиотека, очередь, обложки и Focus.">
+<meta property="og:image" content="https://raw.githubusercontent.com/wiseakk/Volna/v0.2.1/docs/volna-library.png">
 <style>
-:root{color-scheme:light;--paper:#f5f0e5;--ink:#221e1a;--dull:#5e554a;--rust:#a7331c;--line:#c8bfb0;--soft:#ece3d4;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman",serif}
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.5 system-ui,sans-serif}button,a{-webkit-tap-highlight-color:transparent}a{color:inherit;text-underline-offset:.2em}a:hover{color:var(--rust)}button{font:inherit;cursor:pointer}a:focus-visible,button:focus-visible{outline:2px solid #c44829;outline-offset:4px}img,svg{display:block;max-width:100%}h1,h2,h3,p{margin:0}[hidden]{display:none!important}.wrap{width:min(1280px,100% - 96px);margin-inline:auto}.label{font:600 .73rem/1.45 var(--mono);letter-spacing:.085em;text-transform:uppercase}.skip{position:absolute;z-index:5;top:8px;left:8px;background:var(--paper);padding:10px;transform:translateY(-160%)}.skip:focus{transform:none}
-.top{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);min-height:74px}.brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;font-size:1.26rem;font-weight:780;letter-spacing:-.06em}.brand svg{width:28px;color:var(--rust)}.nav{display:flex;flex-wrap:wrap;align-items:center;gap:12px 26px}.nav a{text-decoration:none;font-size:.87rem;font-weight:630}.nav a:hover{text-decoration:underline}
-.hero{padding-block:58px 66px;display:grid;grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr);gap:clamp(28px,5vw,86px);align-items:center}.hero-copy>.label{color:var(--rust);margin-bottom:20px}.hero h1{font:normal clamp(3rem,5.5vw,6.45rem)/.98 var(--serif);letter-spacing:-.067em;text-wrap:balance}.hero h1 em{color:var(--rust);font-weight:normal}.lede{max-width:37ch;margin-top:24px;color:var(--dull);font-size:clamp(1rem,1.4vw,1.2rem)}.actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;margin-top:27px}.cta{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:10px 19px;background:var(--ink);color:var(--paper);text-decoration:none;font-weight:650;font-size:.9rem}.cta:hover{background:var(--rust);color:white}.minor{font-size:.9rem;font-weight:650}.system{color:var(--dull);margin-top:15px;letter-spacing:0;text-transform:none}
-.demo{margin:0;min-width:0}.demo-head{display:flex;gap:12px;justify-content:space-between;color:var(--dull);margin-bottom:10px}.terminal{--glow:#f6ab7f;background:#1f201f;color:#f7f1e7;border:1px solid #252520;box-shadow:8px 8px 0 #e0d4c2;border-radius:12px;overflow:hidden;font-family:var(--mono)}.chrome{display:flex;gap:8px;justify-content:space-between;align-items:center;background:#2c2d2a;color:#ddd5c8;padding:10px 12px;font-size:.69rem;border-bottom:1px solid #45453e}.lights{display:flex;gap:4px;flex-shrink:0}.lights i{width:6px;height:6px;border-radius:50%;background:#cbb49f}.lights i:first-child{background:#e18b70}.modes{display:flex;flex-wrap:wrap;gap:4px;padding:9px 10px 0}.modes button{min-height:38px;border:1px solid transparent;background:transparent;color:#ddd5c8;padding:3px 9px;border-radius:4px;font:inherit;font-size:.74rem}.modes button[aria-pressed=true]{color:var(--glow);border-color:#6a655b;background:#2e2d27}.terminal button:focus-visible{outline-color:var(--glow);outline-offset:-2px}.view{padding:10px;min-height:262px;display:grid}.panel{min-width:0;border:1px solid #515049;border-radius:5px;padding:13px;font-size:.78rem}.paneltop{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;color:#c7c0b3;margin-bottom:14px}.paneltop b{color:#f7f1e7;font-weight:600}.panel ul{list-style:none;padding:0;margin:0}.track{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-height:47px;border:0;border-bottom:1px solid #494740;border-radius:2px;text-align:left;background:transparent;color:inherit;padding:5px 9px;font:inherit}.track:hover,.track[aria-pressed=true]{background:#373128}.track[aria-pressed=true]{color:var(--glow)}.track .num,.track small,.track .time{color:#c7c0b3;font-size:.7rem}.track small,.albums small{display:block}.albums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.albums button{min-width:0;padding:5px;border:1px solid #515049;border-radius:4px;background:#282824;color:inherit;font:inherit;text-align:left}.albums button:hover,.albums button[aria-pressed=true]{border-color:var(--glow)}.albums b{display:block;margin:5px 0 0}.albums small{color:#c7c0b3}.cover{display:block;aspect-ratio:1;border-radius:2px;background-color:#f1a277;background-image:repeating-radial-gradient(circle at 75% 15%,transparent 0 8px,#532319 9px 11px,transparent 12px 20px),linear-gradient(150deg,#ebbd80,#b74730);border:1px solid #0004}.cover.two{background:#a1bb8f repeating-linear-gradient(130deg,#28392e 0 3px,transparent 4px 11px,#506e52 12px 16px)}.cover.three{background:repeating-radial-gradient(ellipse at 70% 80%,#a9b5e0 0 6px,#33344b 7px 10px,#6e7ea5 11px 17px)}.focus-preview{display:grid;grid-template-columns:minmax(64px,.85fr) minmax(0,1fr);align-items:center;gap:16px}.focus-preview .cover{width:min(100%,152px)}.focus-text strong{font-size:clamp(.95rem,2vw,1.35rem);display:block;color:var(--glow)}.focus-text small{color:#c7c0b3}.wave{height:44px;width:100%;margin-top:8px;color:var(--glow)}.status{border-top:1px solid #45453e;display:grid;grid-template-columns:minmax(0,auto) minmax(24px,1fr) auto;align-items:center;gap:10px;padding:10px 13px;color:var(--glow);min-height:41px;font-size:.69rem}.status span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meter{height:3px;background:#686056}.meter::before{content:"";display:block;width:38%;height:100%;background:var(--glow)}.demo figcaption{color:var(--dull);font-size:.8rem;margin-top:17px}
-.ribbon{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block:1px solid var(--line)}.ribbon div{padding:14px 0;color:var(--dull)}.ribbon div+div{padding-inline:18px;border-left:1px solid var(--line)}.ribbon b{color:var(--rust);margin-right:9px}
-.section{padding-block:67px;border-bottom:1px solid var(--line)}.section h2{font:normal clamp(2.15rem,4vw,4.2rem)/1.04 var(--serif);letter-spacing:-.055em;max-width:18ch}.section .label{color:var(--rust);margin-bottom:12px}.features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:30px}.feature{border-top:1px solid var(--line);padding:17px 0}.feature h3{font-size:1.12rem;margin:10px 0 8px}.feature p,.install p{color:var(--dull)}kbd{display:inline-flex;border:1px solid #bfb2a0;border-bottom-width:2px;padding:1px 5px;background:#faf5eb;font:600 .77rem/1.45 var(--mono)}.install{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:38px}.install p{margin-top:16px;max-width:46ch}.command{background:var(--soft);border:1px solid var(--line);align-self:start;padding:17px;min-width:0}.command-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.command .label{margin:0}.copy{min-height:38px;border:1px solid #ab9b88;background:var(--paper);padding:4px 10px;font-size:.82rem;color:var(--ink)}.copy:hover{border-color:var(--rust)}pre{font: .85rem/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;margin:13px 0 0}.copy-status{font-size:.79rem;min-height:1.2em;margin-top:4px!important}.foot{padding-block:24px 30px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--dull);font-size:.84rem}
-@media(max-width:940px){.wrap{width:min(100% - 48px,1280px)}.hero{gap:26px}.hero h1{font-size:clamp(2.9rem,6.5vw,5.4rem)}}
-@media(max-width:740px){.hero,.install{grid-template-columns:1fr}.hero{padding-block:40px 42px}.hero h1{font-size:clamp(3.2rem,10vw,5rem);max-width:13ch}.features{gap:15px}.section{padding-block:46px}.demo{max-width:610px}.lede{margin-top:16px}}
-@media(max-width:500px){.wrap{width:calc(100% - 32px)}.top{align-items:flex-start;flex-direction:column;justify-content:center;padding-block:12px;gap:5px}.nav{gap:15px}.nav a{display:inline-flex;align-items:center;min-height:36px}.hero h1{font-size:clamp(2.8rem,10.5vw,3.8rem)}.features,.ribbon{grid-template-columns:1fr}.ribbon div+div{border-left:0;border-top:1px solid var(--line);padding-inline:0}.ribbon div{padding-block:8px}.demo-head{font-size:.63rem}.view{min-height:0}.panel{padding:9px}.track{gap:7px}.terminal{box-shadow:4px 4px 0 #e0d4c2}.section{padding-block:36px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+:root{color-scheme:dark;--base:#0c0d10;--fg:#f0f3f5;--dim:#b1bac4;--edge:#303640;--pane:#141820;--ice:#a6e7dc;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--base);color:var(--fg);font:16px/1.55 system-ui,sans-serif}h1,h2,h3,p,figure{margin:0}a{color:inherit;text-underline-offset:4px}a:hover{color:var(--ice)}button{font:inherit;cursor:pointer}img,svg{display:block;max-width:100%}a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--ice);outline-offset:4px}.wrap{width:min(1120px,100% - 72px);margin-inline:auto}.mono{font:600 .76rem/1.45 var(--mono);letter-spacing:.04em}
+.skip{position:absolute;z-index:3;top:10px;left:10px;transform:translateY(-160%);background:var(--base);padding:10px}.skip:focus{transform:none}.site-head{border-bottom:1px solid var(--edge)}.top{min-height:68px;display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{display:flex;align-items:center;gap:9px;text-decoration:none;font-size:1.04rem;font-weight:720}.brand svg{color:var(--ice)}.nav{display:flex;flex-wrap:wrap;gap:10px 24px}.nav a{font-size:.86rem;text-decoration:none;color:var(--dim);display:flex;align-items:center;min-height:42px}.nav a:hover{color:var(--ice)}
+.hero{padding-block:46px 62px;background:radial-gradient(ellipse at 82% 32%,#182b30 0%,transparent 58%),radial-gradient(ellipse at 12% 41%,#181729 0%,transparent 51%);border-bottom:1px solid var(--edge)}.intro{display:grid;grid-template-columns:1.15fr .85fr;align-items:end;gap:30px;padding-bottom:30px}.eyebrow{display:flex;align-items:center;gap:9px;color:var(--ice);text-transform:uppercase}.eyebrow::before{content:"";width:13px;border-top:2px solid currentColor}.hero h1{font-size:clamp(5rem,11vw,9.3rem);line-height:.91;font-weight:780;letter-spacing:-.085em;margin-left:-.055em;margin-top:8px}.hero h1 span{color:var(--ice)}.hero h2{font-size:clamp(1.38rem,3vw,2.1rem);line-height:1.2;letter-spacing:-.04em;margin-bottom:9px}.summary{color:var(--dim);max-width:42ch}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:13px 20px;margin-top:18px}.cta{display:inline-flex;align-items:center;justify-content:center;min-height:43px;padding:8px 16px;background:var(--ice);color:#101b1a;font-size:.88rem;font-weight:740;text-decoration:none;border-radius:4px}.cta:hover{background:#d6fff5;color:#101b1a}.minor{font-size:.9rem;font-weight:620}.sub{color:var(--dim);margin-top:11px}
+.gallery{border:1px solid #49545d;border-radius:8px;background:#101217;box-shadow:0 15px 50px #0006;overflow:hidden}.bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 14px;padding:8px 15px;color:var(--dim);border-bottom:1px solid var(--edge);background:#151921}.view-buttons{display:flex;flex-wrap:wrap;gap:4px}.view-buttons button{font:inherit;color:var(--dim);min-height:34px;background:transparent;border:1px solid transparent;border-radius:4px;padding:3px 9px}.view-buttons button[aria-pressed=true]{color:var(--ice);background:#243335;border-color:#516a69}.capture{display:block;background:#111014;overflow:hidden}.capture:focus-visible{outline-offset:-4px}.capture img{width:100%;height:auto;aspect-ratio:1640/1051;object-fit:contain}.caption{padding:10px 15px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;color:var(--dim);font-size:.81rem;border-top:1px solid var(--edge)}.caption a{color:var(--ice)}.still-links{display:flex;gap:15px;flex-wrap:wrap;padding:9px 15px}.meta{display:flex;gap:18px;flex-wrap:wrap;color:var(--dim);margin-top:17px}
+.section{padding-block:58px;border-bottom:1px solid var(--edge)}.section h2{font-size:clamp(2rem,4vw,3rem);line-height:1.13;letter-spacing:-.055em}.section .eyebrow{margin-bottom:10px}.feature-list{list-style:none;padding:0;margin:29px 0 0}.feature-list li{padding:17px 0;display:grid;grid-template-columns:36px minmax(0,.63fr) minmax(0,1.37fr);gap:14px;border-top:1px solid var(--edge)}.feature-list li:last-child{padding-bottom:0}.feature-list h3{margin:0;font-size:1.04rem}.feature-list p,.install p{color:var(--dim)}.num{color:var(--ice);margin-top:4px}.install{display:grid;grid-template-columns:.85fr 1.15fr;gap:32px}.install p{margin-top:12px;max-width:47ch}.codebox{align-self:start;min-width:0;background:var(--pane);border:1px solid var(--edge);border-radius:8px;padding:16px}.codehead{display:flex;align-items:center;justify-content:space-between;gap:8px}.codehead span{color:var(--ice)}.copy{min-height:42px;padding:4px 10px;border:1px solid #58616c;border-radius:4px;background:transparent;color:var(--fg);font-size:.84rem}.copy:hover{border-color:var(--ice)}pre{font:.83rem/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 0}.copy-status{font-size:.8rem;margin-top:4px!important;min-height:1.2em}.foot{padding-block:22px;display:flex;justify-content:space-between;color:var(--dim);gap:12px;flex-wrap:wrap;font-size:.85rem}
+@media(max-width:850px){.wrap{width:calc(100% - 48px)}.hero{padding-block:35px 48px}.intro{grid-template-columns:1fr 1fr}.hero h1{font-size:clamp(4.4rem,13vw,8rem)}}
+@media(max-width:640px){.wrap{width:calc(100% - 32px)}.hero{padding-block:26px 34px}.intro,.install{grid-template-columns:1fr}.intro{gap:17px;padding-bottom:22px}.hero h1{font-size:clamp(4rem,17vw,6.1rem)}.nav{gap:4px 10px}.nav a{font-size:.78rem}.top{min-height:57px;flex-wrap:wrap}.bar,.caption{padding-inline:9px}.view-buttons button{min-height:40px;padding-inline:7px}.feature-list li{grid-template-columns:26px 1fr;gap:6px 9px}.feature-list p{grid-column:2}.section{padding-block:36px}.install{gap:20px}}
 </style>
 </head>
 <body id="top">
 <a class="skip" href="#content">К содержанию</a>
-<header class="wrap top">
-<a class="brand" href="#top" aria-label="Volna, наверх"><svg viewBox="0 0 32 24" fill="none" aria-hidden="true"><path d="M1 12h4l4-8 5 16 5-15 4 11 3-4h5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Volna</a>
-<nav class="nav" aria-label="Разделы"><a href="#demo">Демо</a><a href="#features">Возможности</a><a href="#install">Запуск</a><a href="https://github.com/wiseakk/Volna">GitHub</a></nav>
-</header>
-<main id="content" class="wrap">
-<section class="hero" aria-labelledby="headline">
-<div class="hero-copy">
-<p class="label">Музыкальный плеер / Linux</p>
-<h1 id="headline">Твоя музыка.<br><em>Твой терминал.</em></h1>
-<p class="lede">Дай Volna папку с треками. Плеер соберёт библиотеку, покажет обложки и тексты, а когда захочется просто слушать, оставит на экране только главное.</p>
+<header class="site-head"><div class="wrap top">
+<a class="brand" href="#top" aria-label="Volna, наверх"><svg width="26" height="20" viewBox="0 0 28 20" fill="none" aria-hidden="true"><path d="M1 10h4l3-6 4 13 5-14 3 10 3-3h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Volna</a>
+<nav class="nav" aria-label="Разделы сайта"><a href="#screenshots">Скриншоты</a><a href="#features">Возможности</a><a href="#install">Запуск</a><a href="https://github.com/wiseakk/Volna">GitHub</a></nav>
+</div></header>
+<main id="content">
+<section class="hero" aria-labelledby="product">
+<div class="wrap">
+<div class="intro">
+<div><p class="eyebrow mono">Плеер для Linux</p><h1 id="product">Volna<span>.</span></h1></div>
+<div><h2>Локальная музыка в терминале</h2><p class="summary">Открой папку с музыкой: Volna соберёт альбомы и исполнителей, а тебе останется выбрать, что слушать.</p>
 <div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Релиз для Linux</a><a class="minor" href="#install">Как запустить</a></div>
-<p class="label system">v0.2.1 · x86_64 · mpv · glibc 2.43+</p>
+<p class="sub mono">v0.2.1 / x86_64 / mpv</p></div>
 </div>
-<figure class="demo" id="demo" aria-label="Интерактивное демо Volna">
-<div class="demo-head label"><span>01 / Демо интерфейса</span><span>Без звука</span></div>
-<div class="terminal" id="terminal">
-<div class="chrome"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span>volna · ~/Music</span><span>DEMO</span></div>
-<div class="modes" id="modes" hidden role="group" aria-label="Режим демо">
-<button type="button" aria-pressed="true" aria-controls="library" data-panel="library">Библиотека</button><button type="button" aria-pressed="false" aria-controls="albums" data-panel="albums">Альбомы</button><button type="button" aria-pressed="false" aria-controls="focus-preview" data-panel="focus-preview">Focus</button>
+<figure class="gallery" id="screenshots" aria-label="Скриншоты Volna">
+<div class="bar"><span class="mono">Скриншоты из терминала</span><div class="view-buttons" id="views" role="group" aria-label="Выбрать скриншот" hidden>
+<button type="button" aria-controls="shot" aria-pressed="true" data-view="0">Релиз</button><button type="button" aria-controls="shot" aria-pressed="false" data-view="1">Библиотека</button><button type="button" aria-controls="shot" aria-pressed="false" data-view="2">Треки альбома</button>
+</div></div>
+<a id="full-shot" class="capture" href="https://raw.githubusercontent.com/wiseakk/Volna/v0.2.1/docs/volna-library.png" aria-label="Открыть скриншот «Релиз» в полном размере" target="_blank" rel="noopener"><img id="shot" src="https://raw.githubusercontent.com/wiseakk/Volna/v0.2.1/docs/volna-library.png" width="1640" height="1051" alt="Volna 0.2.1 в терминале: сетка обложек, текущая запись и очередь" fetchpriority="high"></a>
+<figcaption class="caption"><span id="shot-caption" aria-live="polite">Volna 0.2.1: сетка альбомов и очередь.</span><a id="open-full" href="https://raw.githubusercontent.com/wiseakk/Volna/v0.2.1/docs/volna-library.png" target="_blank" rel="noopener">Открыть в полном размере</a></figcaption>
+<noscript><div class="still-links"><a href="./volna-albums.png">Библиотека</a><a href="./volna-artist.png">Треки альбома</a></div></noscript>
+</figure>
 </div>
-<div class="view">
-<section class="panel" id="library" aria-label="Библиотека">
-<div class="paneltop"><b>Треки</b><span>3 записи</span></div>
-<ul>
-<li><button type="button" disabled class="track" data-track="0" aria-pressed="true"><span class="num">01</span><span>Тёплый шум<small>Контур</small></span><span class="time">3:41</span></button></li>
-<li><button type="button" disabled class="track" data-track="1" aria-pressed="false"><span class="num">02</span><span>Ниже горизонта<small>Маяки</small></span><span class="time">4:26</span></button></li>
-<li><button type="button" disabled class="track" data-track="2" aria-pressed="false"><span class="num">03</span><span>Город спит<small>Тихий цех</small></span><span class="time">2:58</span></button></li>
+</section>
+<section class="wrap section" id="features" aria-labelledby="feature-title">
+<p class="eyebrow mono">Возможности</p><h2 id="feature-title">Что умеет Volna</h2>
+<ul class="feature-list">
+<li><span class="mono num">01</span><h3>Локальная библиотека</h3><p>Альбомы, исполнители, поиск по тегам и очередь. Для своих файлов аккаунт не нужен.</p></li>
+<li id="focus"><span class="mono num">02</span><h3>Режим Focus</h3><p>Большая обложка, управление и синхронный текст, если он доступен. Тема From cover берёт цвета из обложки.</p></li>
+<li><span class="mono num">03</span><h3>Живой визуализатор</h3><p>Столбцы, волна и символы. Переключаются клавишей <kbd>v</kbd>; источником служит монитор выхода PipeWire-Pulse.</p></li>
 </ul>
 </section>
-<section class="panel" id="albums" aria-label="Альбомы" hidden>
-<div class="paneltop"><b>Альбомы</b><span>3 обложки</span></div>
-<div class="albums">
-<button type="button" data-track="0" aria-pressed="true"><span class="cover" aria-hidden="true"></span><b>Контур</b><small>01</small></button>
-<button type="button" data-track="1" aria-pressed="false"><span class="cover two" aria-hidden="true"></span><b>Маяки</b><small>02</small></button>
-<button type="button" data-track="2" aria-pressed="false"><span class="cover three" aria-hidden="true"></span><b>Тихий цех</b><small>03</small></button>
-</div>
-</section>
-<section class="panel" id="focus-preview" aria-label="Focus" hidden>
-<div class="paneltop"><b>Focus</b><span>From cover</span></div>
-<div class="focus-preview"><div id="focus-cover" class="cover" aria-hidden="true"></div><div class="focus-text"><small id="focus-album">Контур</small><strong id="focus-title">Тёплый шум</strong><svg class="wave" viewBox="0 0 240 56" preserveAspectRatio="none" fill="none" aria-hidden="true"><path d="M1 28H239" stroke="currentColor" opacity=".23"/><path d="M1 28 C10 28 12 19 21 22 S31 38 41 36 S52 13 62 12 S73 43 84 41 S95 5 107 7 S121 52 133 47 S146 12 157 16 S168 38 180 38 S194 19 205 20 S218 30 228 29 S233 28 239 28" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div></div>
-</section>
-</div>
-<div class="status" role="status"><span id="current">01 · Тёплый шум</span><span class="meter" aria-hidden="true"></span><span id="duration">3:41</span></div>
-</div>
-<figcaption>Схема интерфейса с вымышленными треками. Выбери запись, а затем Focus, чтобы увидеть, как меняется палитра.</figcaption>
-</figure>
-</section>
-<div class="ribbon label" aria-label="Ключевые свойства"><div><b>01</b>Локальные файлы</div><div><b>02</b>Без аккаунта для библиотеки</div><div><b>03</b>Клавиатура и мышь</div></div>
-<section class="section" id="features" aria-labelledby="feature-title">
-<p class="label">02 / Возможности</p><h2 id="feature-title">От папки с музыкой до одного трека.</h2>
-<div class="features">
-<article class="feature"><p class="label">01 · Библиотека</p><h3>Найди нужный трек</h3><p>Альбомы, исполнители, поиск по тегам и очередь. Нажми <kbd>/</kbd>, чтобы искать по библиотеке.</p></article>
-<article class="feature" id="focus"><p class="label">02 · Focus</p><h3>Оставь только музыку</h3><p>Клавиша <kbd>f</kbd> переключает экран на обложку, управление и синхронный текст, если он есть. В теме From cover палитра берётся из обложки.</p></article>
-<article class="feature"><p class="label">03 · Визуализатор</p><h3>Увидь звук</h3><p>Нажми <kbd>v</kbd>, чтобы переключить столбцы, волну или символы. Для визуализации нужен выход PipeWire-Pulse с монитором.</p></article>
-</div>
-</section>
-<section class="section install" id="install" aria-labelledby="install-title">
-<div><p class="label">03 / Установка</p><h2 id="install-title">Запуск из терминала.</h2><p>Для готового архива нужны Linux x86_64, glibc 2.43 или новее и <code>mpv</code>. Скачай архив и <code>SHA256SUMS.txt</code> со страницы релиза в одну папку.</p><div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Открыть релиз</a><a class="minor" href="https://github.com/wiseakk/Volna#сборка-из-исходников">Сборка из исходников</a></div></div>
-<div class="command"><div class="command-head"><span class="label">В папке с архивом</span><button class="copy" id="copy" type="button" hidden>Копировать</button></div><pre><code id="commands">sha256sum -c SHA256SUMS.txt &amp;&amp;
+<section class="wrap section install" id="install" aria-labelledby="install-title">
+<div><p class="eyebrow mono">Установка</p><h2 id="install-title">Первый запуск</h2><p>Готовая сборка: Linux x86_64, glibc 2.43+ и <code>mpv</code>. Скачай архив и <code>SHA256SUMS.txt</code> в одну папку.</p><div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Страница релиза</a><a class="minor" href="https://github.com/wiseakk/Volna#сборка-из-исходников">Сборка из исходников</a></div></div>
+<div class="codebox"><div class="codehead"><span class="mono">В папке с архивом</span><button class="copy" id="copy" type="button" hidden>Копировать</button></div><pre><code id="commands">sha256sum -c SHA256SUMS.txt &amp;&amp;
   tar -xzf Volna-0.2.1-linux-x86_64.tar.gz &amp;&amp;
   cd Volna-0.2.1-linux-x86_64 &amp;&amp;
   ./volna "$HOME/Music"</code></pre><p class="copy-status" id="copy-status" role="status"></p></div>
 </section>
 </main>
-<footer class="wrap foot"><span>Volna · плеер для Linux</span><a href="https://github.com/wiseakk/Volna">Исходный код на GitHub</a></footer>
+<footer class="wrap foot"><span>Volna / Linux</span><a href="https://github.com/wiseakk/Volna">Исходный код на GitHub</a></footer>
 <script>
 (() => {
   const get = id => document.getElementById(id);
-  const tracks = [
-    {title:"Тёплый шум", album:"Контур", time:"3:41", color:"#f6ab7f", cover:""},
-    {title:"Ниже горизонта", album:"Маяки", time:"4:26", color:"#b5d69c", cover:"two"},
-    {title:"Город спит", album:"Тихий цех", time:"2:58", color:"#bbc7fa", cover:"three"}
+  const views = [
+    ["https://raw.githubusercontent.com/wiseakk/Volna/v0.2.1/docs/volna-library.png","Релиз","Volna 0.2.1 в терминале: сетка обложек, текущая запись и очередь","Volna 0.2.1: сетка альбомов и очередь."],
+    ["./volna-albums.png","Библиотека","Volna: библиотека с обложками альбомов, боковым меню и панелью воспроизведения","Локальная библиотека: обложки альбомов после индексации."],
+    ["./volna-artist.png","Треки альбома","Volna: страница альбома с обложкой и списком треков","Карточка альбома: список треков с длительностью."]
   ];
-  const modeButtons = [...document.querySelectorAll("[data-panel]")];
-  const trackButtons = [...document.querySelectorAll("[data-track]")];
-  for (const button of modeButtons) button.addEventListener("click", () => {
-    for (const other of modeButtons) {
-      const active = other === button;
-      other.setAttribute("aria-pressed", active);
-      get(other.dataset.panel).hidden = !active;
-    }
+  const buttons = [...document.querySelectorAll("[data-view]")];
+  const shot = get("shot");
+  for (const button of buttons) button.addEventListener("click", () => {
+    const [file, name, alt, label] = views[Number(button.dataset.view)];
+    for (const b of buttons) b.setAttribute("aria-pressed", String(b === button));
+    shot.alt = alt;
+    shot.src = file;
+    get("full-shot").setAttribute("aria-label", "Открыть скриншот «" + name + "» в полном размере");
+    get("full-shot").href = get("open-full").href = file;
+    get("shot-caption").textContent = label;
   });
-  for (const button of trackButtons) {
-    button.addEventListener("click", () => {
-      const i = Number(button.dataset.track);
-      const track = tracks[i];
-      for (const other of trackButtons) other.setAttribute("aria-pressed", Number(other.dataset.track) === i);
-      get("terminal").style.setProperty("--glow", track.color);
-      get("current").textContent = "0" + (i + 1) + " · " + track.title;
-      get("duration").textContent = track.time;
-      get("focus-title").textContent = track.title;
-      get("focus-album").textContent = track.album;
-      get("focus-cover").className = ("cover " + track.cover).trim();
-    });
-    button.disabled = false;
-  }
-  get("modes").hidden = false;
+  get("views").hidden = false;
+  const copy = get("copy");
   if (navigator.clipboard?.writeText) {
-    const button = get("copy");
-    button.hidden = false;
-    button.addEventListener("click", async () => {
+    copy.hidden = false;
+    copy.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(get("commands").textContent);
         get("copy-status").textContent = "Команды скопированы.";
