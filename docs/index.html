@@ -1,260 +1,807 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Volna — музыка в терминале Linux</title>
-<meta name="description" content="Volna — плеер для локальной музыки в терминале Linux. Библиотека, Focus, обложки и живой визуализатор.">
-<meta name="theme-color" content="#10090b">
-<meta property="og:title" content="Volna — музыка в терминале Linux">
-<meta property="og:description" content="Локальная музыка в терминале Linux.">
-<meta property="og:image" content="https://wiseakk.github.io/Volna/volna-albums.png">
-<link rel="canonical" href="https://wiseakk.github.io/Volna/">
-<link rel="icon" href="./volna-mark.svg" type="image/svg+xml">
+<title>Volna — музыкальный плеер, который живёт в терминале</title>
+<meta name="description" content="Volna: музыкальный плеер для Linux в терминале. Локальная библиотека, Focus с обложками и текстами, живой визуализатор, каталог Яндекс Музыки с загрузками и экспериментальный Soulseek.">
+<meta name="theme-color" content="#0b0f1c">
+<meta property="og:title" content="Volna — музыкальный плеер в терминале">
+<meta property="og:description" content="Локальная библиотека, Focus, визуализатор, загрузки из каталога Яндекс Музыки и Soulseek. Linux x86_64.">
+<meta property="og:image" content="https://wiseakk.github.io/Volna/volna-library.png">
 <style>
-:root{color-scheme:dark;--black:#10090b;--panel:#1b1115;--paper:#fbefed;--muted:#ceb5ba;--red:#ff656c;--blood:#a91b32;--edge:#583139;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--black);color:var(--paper);font:16px/1.53 system-ui,sans-serif}a{color:inherit;text-underline-offset:4px}a:hover{color:var(--red)}button{font:inherit;cursor:pointer}button:disabled{opacity:.42;cursor:default}img,svg{display:block;max-width:100%}h1,h2,h3,p,figure{margin:0}a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid #ffc1c4;outline-offset:3px}.wrap{width:min(1120px,100% - 72px);margin-inline:auto}.mono{font:650 .75rem/1.4 var(--mono);letter-spacing:.085em;text-transform:uppercase}.skip{position:absolute;z-index:5;top:10px;left:10px;padding:10px;background:var(--black);transform:translateY(-160%)}.skip:focus{transform:none}
-.header{border-bottom:1px solid var(--edge)}.row{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:64px}.brand{display:inline-flex;align-items:center;gap:9px;font-weight:800;text-decoration:none}.brand svg{color:var(--red)}.nav{display:flex;flex-wrap:wrap;gap:10px 24px}.nav a{min-height:43px;display:inline-flex;align-items:center;color:var(--muted);font-size:.87rem;font-weight:620;text-decoration:none}.nav a:hover{color:var(--red)}
-.cta,.ghost{display:inline-flex;min-height:45px;align-items:center;padding:8px 17px;text-decoration:none;font-size:.88rem;font-weight:730;border-radius:8px}.cta{background:var(--red);color:#26070b;border:1px solid var(--red);box-shadow:0 6px 26px #f54b5540}.cta:hover{background:#ff8992;color:#26070b}.ghost{border:1px solid var(--edge)}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px}.eyebrow{display:flex;align-items:center;gap:9px;color:var(--red);margin-bottom:10px}.eyebrow::before{content:"";width:13px;border-top:2px solid currentColor}
-.gallery{padding-block:12px 44px}.gallery-head{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:12px}.gallery h2{font-size:clamp(1.5rem,3vw,2.4rem);line-height:1.05;letter-spacing:-.045em}.gallery .eyebrow{margin-bottom:5px}.gallery-help{margin-top:5px;color:var(--muted);font-size:.82rem}.gallery-actions,.indices{display:flex;gap:6px;align-items:center}.gallery-actions{flex-shrink:0}.ctrl{padding:0 9px;min-width:44px;min-height:44px;display:inline-grid;place-items:center;background:var(--panel);color:var(--paper);border:1px solid var(--edge);font-size:1.25rem}.ctrl:hover:not(:disabled){color:var(--red);border-color:var(--red)}.count{font:650 .76rem/1 var(--mono);min-width:59px;text-align:center;color:var(--red);white-space:nowrap}
-.reel{box-sizing:border-box;list-style:none;padding:0 0 8px;margin:0;display:grid;grid-auto-flow:column;grid-auto-columns:100%;gap:12px;position:relative;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-inline:contain;scrollbar-color:#9b3044 #1b1115}.slide{min-width:0;border:1px solid var(--edge);background:#130e12;scroll-snap-align:start}.slide>a{display:block;background:#0d0a0c}.slide>a:focus-visible{outline-offset:-3px}.slide img{width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;user-select:none}.caption{min-height:44px;padding:9px 13px;border-top:1px solid var(--edge);display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap;font-size:.81rem}.caption span{color:var(--muted)}.indices{flex-wrap:wrap;margin-top:11px}.index-link{display:inline-grid;place-items:center;min-width:44px;min-height:44px;border:1px solid var(--edge);background:#1b1115;text-decoration:none;color:var(--muted);font:650 .78rem var(--mono)}.index-link[aria-current=true]{border-color:var(--red);color:var(--red);background:#38131e}
-.section{padding-block:44px;border-top:1px solid var(--edge)}.section h2{font-size:clamp(2rem,4vw,3.3rem);line-height:1.07;letter-spacing:-.055em}.features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:20px}.features article{padding:14px 0;border-top:2px solid #8a2237}.features p,.install p{color:var(--muted);margin-top:6px}.features h3{margin-top:7px}.key{display:inline-block;border:1px solid var(--edge);color:var(--red);font:650 .78rem var(--mono);padding:3px 6px}
-.install{display:grid;grid-template-columns:1fr 1.15fr;gap:28px}.box{padding:15px;min-width:0;background:var(--panel);border:1px solid var(--edge);align-self:start}.box-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.box-head .mono{color:var(--red)}.copy{color:var(--paper);padding:4px 10px;min-height:44px;background:transparent;border:1px solid var(--edge);font-size:.82rem}.copy:hover{border-color:var(--red)}pre{font:.83rem/1.68 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;margin:11px 0 0}.copy-status{font-size:.8rem;margin:5px 0 0;min-height:1.2em}.foot{padding-block:20px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:.83rem;border-top:1px solid var(--edge)}
-dialog{max-width:min(1200px,calc(100% - 22px));width:100%;max-height:calc(100% - 18px);padding:0;background:#130b0f;color:var(--paper);border:1px solid #8d3c4b;overflow:auto}dialog::backdrop{background:#080507ed}.light-head,.light-controls{padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px}.light-head{border-bottom:1px solid var(--edge)}.light-head button{font-size:.83rem}.light-img{width:100%;max-height:74dvh;object-fit:contain;touch-action:pan-y pinch-zoom;user-select:none}.light-controls{border-top:1px solid var(--edge)}
-@media(max-width:850px){.wrap{width:calc(100% - 48px)}.hero-grid{grid-template-columns:1.3fr .7fr;gap:16px}.hero h1{font-size:clamp(3.05rem,9vw,6.1rem)}}
-@media(max-width:650px){.wrap{width:calc(100% - 28px)}.row{min-height:54px}.nav{gap:4px 9px}.nav a{font-size:.76rem}.hero{padding-block:44px 24px}.hero-grid,.install{grid-template-columns:1fr}.hero h1{font-size:clamp(3rem,13.3vw,5.25rem)}.hero-copy{padding:9px 0 0 12px;max-width:39ch}.drips{width:98vw}.gallery{padding-bottom:29px}.gallery-head{align-items:center}.reel{grid-auto-columns:91%;gap:7px;padding-right:9%}.gallery-help{max-width:26ch}.caption{min-height:61px;gap:1px;display:block;padding:7px 8px}.caption span{display:block;font-size:.74rem}.indices{gap:4px}.features{grid-template-columns:1fr;gap:8px}.features article{padding:10px 0}.section{padding-block:30px}.install{gap:17px}}
-@media(max-width:360px){.row{flex-wrap:wrap;gap:0}.brand{min-height:36px}.hero h1{font-size:clamp(2.65rem,13vw,4rem)}.gallery-actions{gap:2px}.count{min-width:44px}}
-@media(prefers-reduced-motion:reduce){.drips .drop{animation:none}}
+  :root {
+    --bg: #0b0f1c;
+    --panel: #12172a;
+    --border: #394361;
+    --text: #e6edf3;
+    --muted: #9aa7c7;
+    --mint: #92eacb;
+    --blue: #698cfa;
+    --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow-x: hidden;
+  }
+  a { color: var(--mint); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
 
-:root{--black:#100c0f;--panel:#1a1318;--edge:#4a3139;--red:#ff747a}
-.site-head,.header{background:#120e11}.hero{position:relative;isolation:isolate;overflow:hidden;text-align:center;padding-block:37px 38px}.hero-inner{position:relative;z-index:1}.halo{--hx:50%;--hy:56%;position:absolute;inset:0;pointer-events:none;z-index:-1;background:radial-gradient(ellipse at var(--hx) var(--hy),#9e203c92 0%,#4513257a 32%,transparent 73%),linear-gradient(180deg,#100c0f 0%,#180e19 57%,#100c0f 100%)}
-.halo::after{content:"";position:absolute;inset:18% -20% -15%;background:repeating-linear-gradient(90deg,transparent 0 47px,#faaaa919 48px,transparent 49px),repeating-linear-gradient(0deg,transparent 0 47px,#faaaa919 48px,transparent 49px);mask-image:radial-gradient(ellipse at var(--hx) 54%,#000,transparent 56%);transform:perspective(540px) rotateX(38deg);transform-origin:center 67%;opacity:.48}
-.hero-intro{display:grid;justify-items:center}.hero-mark{display:grid;place-items:center;width:52px;height:52px;border-radius:13px;border:1px solid #aa475d;background:linear-gradient(150deg,#552137,#2d1823);color:#ffb6bb;box-shadow:0 8px 44px #f6435135}
-.hero h1{font-size:clamp(3.55rem,9vw,6.45rem);line-height:.98;font-weight:790;letter-spacing:-.088em;margin:8px 0 7px}.hero h1 span{color:var(--red);text-shadow:0 0 32px #ff5b7384}
-.hero-subtitle{font-size:clamp(1.16rem,3.8vw,1.58rem);font-weight:680;letter-spacing:-.03em}.hero-description{color:var(--muted);max-width:45ch;margin-top:5px;font-size:.96rem}.hero .actions{justify-content:center;margin-top:14px}.hero-version{color:#d8b8c2;font-size:.66rem;margin-top:11px}
-.product{max-width:900px;margin:26px auto 0}.product-frame{position:relative;display:block;padding:5px;border:1px solid #b985944f;border-radius:12px;background:linear-gradient(145deg,#623146,#221720 45%,#452033);box-shadow:0 10px 38px #0009,0 0 56px #ed4e6838;overflow:hidden}
-.product-frame img{display:block;width:100%;height:auto;border-radius:7px}.product-frame::after{content:"";pointer-events:none;position:absolute;inset:0;border-radius:inherit;background:radial-gradient(ellipse at var(--mx,57%) var(--my,5%),#ff859044,transparent 53%);opacity:.4}.product-frame:hover::after{opacity:.62}.product figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);margin:10px 3px 0;text-align:left;font-size:.82rem}.product figcaption a{color:var(--red)}.product figcaption .mono{font-size:.65rem}
-.stories{display:grid;gap:24px;padding-top:37px}.section-lead{max-width:42ch}.story{display:grid;grid-template-columns:minmax(0,.78fr) minmax(0,1.22fr);gap:clamp(16px,5vw,62px);align-items:center;padding:16px 0;border-top:1px solid var(--edge)}.story.alternates{grid-template-columns:minmax(0,1.22fr) minmax(0,.78fr)}.story.alternates>div{order:2}.story h3{margin:8px 0 6px;font-size:clamp(1.35rem,3vw,2.1rem);letter-spacing:-.043em;line-height:1.12;text-wrap:balance}.story p,.shortcut-note p{color:var(--muted)}.story-shot{display:block;border:1px solid var(--edge);border-radius:8px;overflow:hidden;box-shadow:0 10px 40px #0005}.story-shot:hover{border-color:var(--red)}.story-shot img{width:100%;height:auto}.shortcut-note{display:flex;align-items:center;gap:12px}.shortcut-note strong{color:var(--paper)}.gallery{border-top:1px solid var(--edge);padding-top:37px}.slide,.box{border-radius:6px;overflow:hidden}.index-link,.ctrl,.copy{border-radius:6px}
-@media (prefers-reduced-motion:no-preference){.halo{animation:light-in 1.65s ease-out both}.product-frame{animation:frame-in .9s .08s cubic-bezier(.15,.65,.27,1) both}.product-frame::after,.story-shot{transition:opacity .25s,border-color .2s}}@keyframes light-in{from{opacity:.26}to{opacity:1}}@keyframes frame-in{from{transform:translateY(12px)}to{transform:none}}
-@media(max-width:650px){.hero{padding-block:26px 26px}.hero h1{font-size:clamp(3.55rem,15.2vw,5.25rem);margin-block:5px}.hero-mark{width:44px;height:44px;border-radius:11px}.hero-mark svg{width:25px}.hero-description{font-size:.87rem}.hero .actions{margin-top:11px}.product{margin-top:19px}.product-frame{padding:3px;border-radius:8px}.product-frame img{border-radius:5px}.product figcaption{font-size:.76rem}.stories{padding-top:27px;gap:16px}.story,.story.alternates{grid-template-columns:1fr;gap:13px;padding:13px 0 4px}.story.alternates>div{order:0}.story p,.shortcut-note p{font-size:.89rem}.gallery{padding-top:29px}}
+  /* ambient background: drifting glows + 3d wave field + dust + vignette + grain */
+  .bg-glow { position: fixed; inset: 0; z-index: -4; pointer-events: none; overflow: hidden;
+    transition: transform 1.1s ease-out; }
+  .bg-glow .glow {
+    position: absolute; border-radius: 50%; filter: blur(110px); opacity: .16;
+    animation: glow-drift 38s ease-in-out infinite alternate;
+  }
+  .glow.g1 { width: 720px; height: 720px; background: #698cfa; top: -14%; left: -12%; }
+  .glow.g2 { width: 640px; height: 640px; background: #92eacb; bottom: -20%; right: -10%; animation-delay: -13s; }
+  .glow.g3 { width: 540px; height: 540px; background: #7a5fd0; top: 36%; left: 52%; animation-delay: -26s; }
+  @keyframes glow-drift {
+    from { transform: translate(0, 0) scale(1); }
+    to { transform: translate(70px, -50px) scale(1.18); }
+  }
+  #bgwaves { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -3; pointer-events: none; }
+  #dust { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; pointer-events: none; }
+  .vignette {
+    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background:
+      radial-gradient(135% 105% at 50% 0%, transparent 50%, rgb(4 7 14 / .62) 100%),
+      linear-gradient(180deg, transparent 62%, rgb(4 7 14 / .38));
+  }
+  body::after {
+    content: ""; position: fixed; inset: 0; z-index: 60; pointer-events: none; opacity: .05;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  }
 
-.signal{position:absolute;z-index:-1;pointer-events:none;width:min(1430px,124%);max-width:none;left:50%;top:32%;transform:translateX(-50%);opacity:.59;overflow:visible}
-@media (prefers-reduced-motion:no-preference){.signal path{stroke-dasharray:1600;animation:draw-signal 1.65s ease-out both}.signal path:nth-child(2){animation-delay:.11s}.signal path:nth-child(3){animation-delay:.22s}}@keyframes draw-signal{from{stroke-dashoffset:1600;opacity:.1}to{stroke-dashoffset:0;opacity:1}}
-@media(max-width:650px){.signal{width:180%;top:40%;opacity:.55}}
+  /* scroll progress */
+  #progress {
+    position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 30;
+    background: linear-gradient(90deg, var(--mint), var(--blue));
+    transform-origin: left; transform: scaleX(0);
+  }
 
-.light-stage{width:100%;max-height:min(67vh,calc(100vh - 163px));max-height:min(67dvh,calc(100dvh - 163px));overflow:auto;overscroll-behavior:contain;background:#0d0a0c;scrollbar-color:#895063 #1b1115}
-.light-stage .light-img{max-height:min(67vh,calc(100vh - 163px));max-height:min(67dvh,calc(100dvh - 163px));max-width:none;touch-action:pan-y pinch-zoom}
-.light-stage[data-zoom="2"] .light-img,.light-stage[data-zoom="3"] .light-img{height:auto;max-height:none;touch-action:pan-x pan-y pinch-zoom;cursor:grab}
-.light-stage[data-zoom="2"] .light-img{width:200%}.light-stage[data-zoom="3"] .light-img{width:300%}.light-stage[data-dragging] .light-img{cursor:grabbing}
-.zoom-row{display:flex;align-items:center;gap:6px;padding:4px 10px 6px;border-top:1px solid var(--edge)}.zoom-row .zoom{font:650 .83rem var(--mono)}.zoom[aria-pressed=true]{border-color:var(--red);color:var(--red);background:#38131e}#zoom-hint{margin-left:3px;color:var(--muted);font-size:.75rem}
-@media(max-width:650px){.zoom-row{padding-inline:7px}.zoom-row .ctrl{min-width:44px}}
+  header {
+    position: sticky; top: 0; z-index: 20;
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav { display: flex; align-items: center; gap: 20px; padding: 12px 0; }
+  .nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); }
+  .nav .brand:hover { text-decoration: none; }
+  .nav .brand img { width: 30px; height: 30px; border-radius: 8px; transition: transform .4s; }
+  .nav .brand:hover img { transform: rotate(-8deg) scale(1.08); }
+  .nav nav { margin-left: auto; display: flex; gap: 18px; font-size: 15px; }
+  .nav nav a { color: var(--muted); position: relative; }
+  .nav nav a::after {
+    content: ""; position: absolute; left: 0; bottom: -4px; width: 100%; height: 2px;
+    background: linear-gradient(90deg, var(--mint), var(--blue));
+    transform: scaleX(0); transform-origin: left; transition: transform .25s;
+  }
+  .nav nav a:hover { color: var(--text); text-decoration: none; }
+  .nav nav a:hover::after { transform: scaleX(1); }
+
+  /* hero */
+  .hero { position: relative; padding: 84px 0 30px; text-align: center; }
+  .hero h1 {
+    margin: 0 0 8px; font-size: 56px; letter-spacing: -1px;
+    background: linear-gradient(90deg, var(--mint), var(--blue), var(--mint));
+    background-size: 220% 100%;
+    animation: shine 7s linear infinite;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  @keyframes shine { to { background-position: 220% 0; } }
+  .hero .tagline { font-size: 21px; margin: 0 0 6px; }
+  .hero .sub { color: var(--muted); max-width: 640px; margin: 0 auto 28px; }
+  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .btn {
+    display: inline-block; padding: 11px 22px; border-radius: 10px;
+    font-weight: 600; font-size: 15px; transition: box-shadow .25s, transform .25s, border-color .25s, color .25s;
+  }
+  .btn:hover { text-decoration: none; transform: translateY(-2px); }
+  .btn.primary { background: linear-gradient(90deg, var(--mint), var(--blue)); color: #0b0f1c; }
+  .btn.primary:hover { box-shadow: 0 6px 30px rgb(146 234 203 / .35); }
+  .btn.ghost { border: 1px solid var(--border); color: var(--text); }
+  .btn.ghost:hover { border-color: var(--mint); color: var(--mint); }
+
+  /* equalizer */
+  .eq { display: flex; gap: 4px; align-items: flex-end; }
+  .eq.strip { height: 64px; max-width: 880px; margin: 54px auto; padding: 0 8px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  }
+  .eq span {
+    flex: 1; height: 62%; border-radius: 2px 2px 0 0; transform-origin: bottom;
+    background: linear-gradient(to top, var(--blue), var(--mint));
+    animation: bounce 1s ease-in-out infinite alternate;
+  }
+  @keyframes bounce { from { transform: scaleY(.22); } to { transform: scaleY(1); } }
+
+  /* real screenshots, clickable to zoom */
+  .shot { max-width: 860px; margin: 26px auto 36px; }
+  .shot img {
+    display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--border);
+    box-shadow: 0 30px 70px rgb(0 0 0 / .5), 0 0 46px rgb(105 140 250 / .10);
+    transition: transform .18s ease-out, border-color .25s, box-shadow .25s;
+    cursor: zoom-in;
+  }
+  .shot img:hover {
+    border-color: #5a6b96;
+    box-shadow: 0 34px 80px rgb(0 0 0 / .55), 0 0 60px rgb(146 234 203 / .14);
+  }
+  .shot img:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+  .shot figcaption { margin-top: 10px; font-size: 13px; color: var(--muted); text-align: center; }
+  .shot-row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; max-width: 860px; margin: 0 auto 36px; }
+  .shot-row .shot { margin: 0; max-width: none; }
+  .zoom-hint { margin: -18px auto 30px; max-width: 860px; text-align: center;
+    font-size: 12.5px; color: var(--muted); opacity: .75; }
+
+  /* lightbox */
+  .lightbox {
+    position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center;
+    background: rgb(4 6 12 / .86); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
+    opacity: 0; visibility: hidden; transition: opacity .25s ease, visibility .25s ease;
+  }
+  .lightbox.open { opacity: 1; visibility: visible; }
+  .lightbox figure { margin: 0; max-width: 94vw; text-align: center; }
+  .lightbox img {
+    display: inline-block; max-width: min(94vw, 1680px); max-height: 82vh; width: auto; height: auto;
+    border-radius: 10px; border: 1px solid var(--border);
+    box-shadow: 0 44px 130px rgb(0 0 0 / .65);
+  }
+  .lightbox figcaption { margin-top: 14px; font-size: 14px; color: var(--muted); }
+  .lb-btn {
+    position: absolute; cursor: pointer; border: 1px solid var(--border); border-radius: 10px;
+    background: rgb(18 23 42 / .85); color: var(--text); font: 22px/1 system-ui, sans-serif;
+    width: 46px; height: 46px; display: flex; align-items: center; justify-content: center;
+    transition: border-color .2s, color .2s;
+  }
+  .lb-btn:hover { border-color: var(--mint); color: var(--mint); }
+  .lb-btn:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+  .lb-close { top: 16px; right: 18px; font-size: 26px; }
+  .lb-prev { left: 14px; top: 50%; transform: translateY(-50%); }
+  .lb-next { right: 14px; top: 50%; transform: translateY(-50%); }
+
+  /* sections */
+  section { padding: 40px 0 8px; }
+  h2 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.5px; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 680px; }
+
+  .reveal { opacity: 0; transform: translateY(20px); transition: opacity .6s ease, transform .6s ease; }
+  .reveal.visible { opacity: 1; transform: none; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 20px 22px; transition: transform .25s, border-color .25s, box-shadow .25s;
+  }
+  .card:hover {
+    transform: translateY(-5px); border-color: #5a6b96;
+    box-shadow: 0 16px 36px rgb(0 0 0 / .38), 0 0 0 1px rgb(146 234 203 / .12);
+  }
+  .card h3 { margin: 0 0 8px; font-size: 17px; }
+  .card h3 .key { font-family: var(--mono); font-size: 13px; color: var(--mint); transition: text-shadow .25s; }
+  .card:hover h3 .key { text-shadow: 0 0 12px rgb(146 234 203 / .6); }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .card .tag {
+    display: inline-block; margin-top: 12px; font-size: 12px; font-family: var(--mono);
+    color: var(--blue); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px;
+  }
+
+  /* gallery */
+  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; perspective: 900px; align-items: start; }
+  .g-card { margin: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    transition: transform .3s, box-shadow .3s; transform-style: preserve-3d; }
+  .g-card:hover { transform: translateY(-6px) scale(1.012); box-shadow: 0 20px 44px rgb(0 0 0 / .45); }
+  .g-card img { display: block; width: 100%; height: auto; cursor: zoom-in; }
+  .g-card figcaption { padding: 10px 14px; font-size: 13.5px; color: var(--muted); }
+
+  /* steps */
+  .steps { counter-reset: step; list-style: none; padding: 0; margin: 0 0 8px; }
+  .steps li { counter-increment: step; margin: 0 0 16px; padding-left: 40px; position: relative; }
+  .steps li::before {
+    content: counter(step); position: absolute; left: 0; top: 1px;
+    width: 26px; height: 26px; border-radius: 50%; text-align: center; line-height: 26px;
+    font-family: var(--mono); font-size: 14px; color: #0b0f1c;
+    background: linear-gradient(135deg, var(--mint), var(--blue));
+  }
+  .code { position: relative; }
+  pre {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13.5px;
+    color: var(--text); margin: 8px 0 0;
+  }
+  .copy {
+    position: absolute; top: 8px; right: 8px; padding: 3px 10px; cursor: pointer;
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+    background: #0d1220; border: 1px solid var(--border); border-radius: 6px;
+    transition: color .2s, border-color .2s;
+  }
+  .copy:hover { color: var(--mint); border-color: var(--mint); }
+
+  .req { color: var(--muted); font-size: 14px; margin-top: 18px; }
+  .req code { font-family: var(--mono); color: var(--text); }
+
+  footer { margin-top: 56px; border-top: 1px solid var(--border); }
+  .foot-inner { padding: 24px 0 40px; color: var(--muted); font-size: 14px; display: flex; gap: 18px; flex-wrap: wrap; }
+  .foot-inner a { color: var(--muted); }
+  .foot-inner a:hover { color: var(--text); }
+
+  @media (max-width: 640px) {
+    .hero h1 { font-size: 40px; }
+    .hero .tagline { font-size: 18px; }
+    .nav nav { display: none; }
+    .shot-row { grid-template-columns: 1fr; }
+    .lb-btn { width: 40px; height: 40px; }
+    .lb-prev { left: 6px; }
+    .lb-next { right: 6px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal { opacity: 1; transform: none; }
+    .eq span { height: 55%; }
+  }
 </style>
 </head>
-<body id="top">
-<a class="skip" href="#content">К содержанию</a>
-<header class="header"><div class="wrap row">
-<a class="brand" href="#top" aria-label="Volna, наверх"><svg width="26" height="20" viewBox="0 0 28 20" fill="none" aria-hidden="true"><path d="M1 10h4l3-6 4 13 5-14 3 10 3-3h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Volna</a>
-<nav class="nav" aria-label="Разделы"><a href="#screenshots">Галерея</a><a href="#features">Что умеет</a><a href="#install">Запуск</a><a href="https://github.com/wiseakk/Volna">GitHub</a></nav>
-</div></header>
-<main id="content">
-<section class="hero" id="hero" aria-labelledby="headline">
-<div class="halo" aria-hidden="true"></div>
-<svg class="signal" viewBox="0 0 1300 320" fill="none" aria-hidden="true"><defs><linearGradient id="signal-ink"><stop stop-color="#f84e6f" stop-opacity="0"/><stop offset=".23" stop-color="#e75a79" stop-opacity=".85"/><stop offset=".63" stop-color="#fd91a5" stop-opacity=".7"/><stop offset="1" stop-color="#fd7895" stop-opacity="0"/></linearGradient></defs><g stroke="url(#signal-ink)"><path d="M-50 237C193 232 166 62 334 84c101 13 145 146 275 107C821 128 860 11 1004 52c94 27 131 103 346 55"/><path d="M-50 251C193 246 166 76 334 98c101 13 145 146 275 107C821 142 860 25 1004 66c94 27 131 103 346 55"/><path d="M-50 265C193 260 166 90 334 112c101 13 145 146 275 107C821 156 860 39 1004 80c94 27 131 103 346 55"/></g></svg>
-<div class="wrap hero-inner">
-<div class="hero-intro">
-<span class="hero-mark" aria-hidden="true"><svg width="32" height="24" viewBox="0 0 28 20" fill="none"><path d="M1 10h4l3-6 4 13 5-14 3 10 3-3h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-<h1 id="headline">Volna<span>.</span></h1>
-<p class="hero-subtitle">Музыка в терминале Linux</p>
-<p class="hero-description">Своя библиотека, обложки и живой спектр. Без аккаунта.</p>
-<div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Скачать Volna</a><a class="ghost" href="#install">Как запустить</a></div>
-<p class="hero-version mono">v0.2.1 · Linux / x86_64</p>
+<body>
+
+<div class="bg-glow" id="bgGlow" aria-hidden="true">
+  <div class="glow g1"></div>
+  <div class="glow g2"></div>
+  <div class="glow g3"></div>
 </div>
-<figure class="product">
-<a class="product-frame" href="./volna-albums.png" data-feature-shot="0" aria-label="Увеличить скриншот Volna">
-<img src="./volna-albums.png" width="1600" height="900" alt="Volna в терминале: сетка обложек альбомов из локальной библиотеки" decoding="async" fetchpriority="high">
-</a>
-<figcaption><span>Нажми на кадр, чтобы увеличить</span><a href="#screenshots">Все 9 скриншотов</a></figcaption>
-</figure>
+<canvas id="bgwaves" aria-hidden="true"></canvas>
+<canvas id="dust" aria-hidden="true"></canvas>
+<div class="vignette" aria-hidden="true"></div>
+<div id="progress" aria-hidden="true"></div>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#"><img src="volna-mark.svg" alt="">Volna</a>
+    <nav>
+      <a href="#features">Возможности</a>
+      <a href="#focus">Focus</a>
+      <a href="#gallery">Скриншоты</a>
+      <a href="#start">Запуск</a>
+      <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
+      <a href="https://github.com/wiseakk/Volna">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <div class="hero">
+    <h1>Volna</h1>
+    <p class="tagline">Музыкальный плеер, который живёт в терминале</p>
+    <p class="sub">Дай ему папку с музыкой: Volna соберёт библиотеку, разложит её по альбомам и
+      исполнителям и запустит выбранный трек через mpv. Для библиотеки аккаунт, подписка и сервер
+      не нужны.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/wiseakk/Volna/releases/latest">Скачать для Linux x86_64</a>
+      <a class="btn ghost" href="https://github.com/wiseakk/Volna#readme">Читать README</a>
+    </div>
+
+    <figure class="shot reveal">
+      <img src="volna-library.png" width="1600" height="900"
+        alt="Библиотека Volna в терминале: 3 847 треков, поиск и панель NOW PLAYING">
+      <figcaption>Настоящий кадр: библиотека Volna после индексации</figcaption>
+    </figure>
+    <p class="zoom-hint reveal">Нажми на любой скриншот, чтобы увеличить</p>
+  </div>
+
+  <div class="eq strip" aria-hidden="true"></div>
+
+  <section id="focus">
+    <h2 class="reveal">Focus</h2>
+    <p class="lede reveal">Экран окрашивается в цвета обложки: крупная обложка, текст с таймкодами
+      и живой визуализатор во всю ширину. Включается клавишей <b>f</b>, режим визуализатора
+      переключается клавишей <b>v</b>.</p>
+
+    <figure class="shot reveal">
+      <img src="volna-focus.png" width="1600" height="900" loading="lazy"
+        alt="Focus в действии: текст из LRCLIB, символьный визуализатор и палитра обложки">
+      <figcaption>Настоящий кадр: Just The Way You Are — Milky, Mall Grab · текст из LRCLIB · символьный визуализатор</figcaption>
+    </figure>
+
+    <div class="shot-row reveal">
+      <figure class="shot">
+        <img src="volna-focus-goddess.png" width="1600" height="900" loading="lazy"
+          alt="Focus с оранжевой палитрой обложки">
+        <figcaption>Палитра берётся из обложки: тёплый оранжевый</figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="volna-focus-sunday.png" width="1600" height="900" loading="lazy"
+          alt="Focus с бирюзовой палитрой">
+        <figcaption>Бирюзовая палитра, текст с таймкодами</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="features">
+    <h2 class="reveal">Что внутри</h2>
+    <p class="lede reveal">Ядро — локальная библиотека и быстрый плеер. Всё сетевое включается по
+      желанию и работает только по твоему действию.</p>
+    <div class="grid">
+      <div class="card reveal">
+        <h3>Библиотека и Focus <span class="key">f</span></h3>
+        <p>Альбомы, исполнители, треки, поиск, очередь и избранное. Focus показывает обложку,
+          текст с таймкодами и управление, окрашивая экран в цвета обложки.</p>
+      </div>
+      <div class="card reveal">
+        <h3>Живой визуализатор <span class="key">v</span></h3>
+        <p>Столбцы, цельная волна или движущиеся символы из звука выхода PipeWire-Pulse.
+          Работает поверх любого терминала с поддержкой Kitty Graphics Protocol.</p>
+      </div>
+      <div class="card reveal">
+        <h3>Crate Mix и Моя волна <span class="key">R · W</span></h3>
+        <p>Случайная подборка из всей библиотеки и рекомендации по звёздам. Полностью локально,
+          без сети и внешнего ИИ.</p>
+        <span class="tag">экспериментально</span>
+      </div>
+      <div class="card reveal">
+        <h3>Каталог Яндекс Музыки <span class="key">F7</span></h3>
+        <p>Поиск по названию или ссылке, сверка с библиотекой по тегам. <b>Ctrl+W</b> скачивает
+          трек в оригинальном FLAC: расшифровка на месте, теги как у Luna, проверка
+          <code>flac -t</code> перед публикацией.</p>
+        <span class="tag">нужен OAuth-токен</span>
+      </div>
+      <div class="card reveal">
+        <h3>Soulseek <span class="key">F6</span></h3>
+        <p>Поиск треков и альбомов через встроенный slskd, загрузка в папку библиотеки,
+          ход передачи в окне. API слушает только loopback.</p>
+        <span class="tag">экспериментально</span>
+      </div>
+      <div class="card reveal">
+        <h3>Обложки и тексты</h3>
+        <p>Локальные cover.jpg/png и .lrc/.txt рядом с треком или встроенные в теги.
+          Онлайн-поиск можно выключить одним переключателем.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="gallery">
+    <h2 class="reveal">Скриншоты</h2>
+    <p class="lede reveal">Настоящие кадры из терминала: Kitty с поддержкой Kitty Graphics Protocol.</p>
+    <div class="gallery">
+      <figure class="g-card reveal">
+        <img src="volna-library.png" alt="Библиотека Volna: список треков с обложками" loading="lazy">
+        <figcaption>Библиотека: 3 847 треков, поиск и панель NOW PLAYING</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-tracks.png" alt="Список треков с колонками артиста и длительности" loading="lazy">
+        <figcaption>Треки: сортировка по дате, колонки артиста и длительности</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-albums.png" alt="Сетка обложек альбомов" loading="lazy">
+        <figcaption>Альбомы: сетка обложек на 2 909 альбомов</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-artist.png" alt="Вид артиста со списком треков" loading="lazy">
+        <figcaption>Артист: альбомы и треки исполнителя</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-focus-goddess.png" alt="Focus с оранжевой палитрой обложки" loading="lazy">
+        <figcaption>Focus: палитра берётся из обложки трека</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-focus-sunday.png" alt="Focus с бирюзовой палитрой" loading="lazy">
+        <figcaption>Focus: бирюзовая палитра, текст с таймкодами</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-focus-half.png" alt="Focus на половине экрана рядом с другими окнами" loading="lazy">
+        <figcaption>Focus на половине экрана: Volna спокойно живёт в тайле</figcaption>
+      </figure>
+      <figure class="g-card reveal">
+        <img src="volna-crate-mix.png" alt="Crate Mix: случайная подборка из библиотеки" loading="lazy">
+        <figcaption>Crate Mix: случайная подборка без сети</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="start">
+    <h2 class="reveal">Первый запуск</h2>
+    <p class="lede reveal">Готовая сборка — Linux x86_64, glibc 2.43+. Нужен mpv в PATH.</p>
+    <ol class="steps reveal">
+      <li>Скачай <b>Volna-0.2.1-linux-x86_64.tar.gz</b> и <b>SHA256SUMS.txt</b>
+        со <a href="https://github.com/wiseakk/Volna/releases/latest">страницы релиза</a> в одну папку.</li>
+      <li>Проверь сумму и распакуй архив:
+        <div class="code"><pre>sha256sum -c SHA256SUMS.txt &amp;&amp;
+tar -xzf Volna-0.2.1-linux-x86_64.tar.gz
+cd Volna-0.2.1-linux-x86_64</pre></div></li>
+      <li>Запусти плеер и выбери трек стрелками, <b>Enter</b> — воспроизведение:
+        <div class="code"><pre>./volna "$HOME/Music"</pre></div>
+        Для ярлыка в меню приложений запусти <code>./install.sh</code> без sudo.</li>
+    </ol>
+    <p class="req reveal">Загрузки и импорт: <code>curl</code>, <code>ffmpeg</code>, <code>flac</code>.
+      Токен Яндекса извлекает <code>extract-yandex-token.sh</code> из хранилища Luna Mod
+      или Chromium-браузера. Сборка из исходников: Rust 1.89+, <code>cargo build --release --locked</code>.</p>
+  </section>
+
+  <footer>
+    <svg viewBox="0 0 1440 120" preserveAspectRatio="none" style="display:block; height:44px; width:100%" aria-hidden="true">
+      <defs>
+        <linearGradient id="tideStrokeFoot" x1="0" x2="1" y1="0" y2="0">
+          <stop stop-color="#92eacb"/><stop offset="1" stop-color="#698cfa"/>
+        </linearGradient>
+      </defs>
+      <path fill="none" stroke="url(#tideStrokeFoot)" stroke-width="3" stroke-linecap="round" opacity=".55"
+        d="M0 60 Q120 10 240 60 T480 60 T720 60 T960 60 T1200 60 T1440 60 T1680 60 T1920 60 T2160 60 T2400 60 T2640 60 T2880 60"/>
+    </svg>
+    <div class="wrap foot-inner">
+      <span>Volna 0.2.1</span>
+      <a href="https://github.com/wiseakk/Volna">GitHub</a>
+      <a href="https://github.com/wiseakk/Volna/releases/latest">Релизы</a>
+      <a href="https://github.com/wiseakk/Volna#readme">README</a>
+    </div>
+  </footer>
+
 </div>
-</section>
-<section class="wrap section stories" id="features" aria-labelledby="feature-title">
-<div class="section-lead"><p class="eyebrow mono">01 / Как это выглядит</p><h2 id="feature-title">От альбома к одному треку</h2></div>
-<article class="story" id="focus"><div>
-<span class="key">f</span><h3>Один трек. Остальное уходит с экрана.</h3>
-<p>Режим Focus оставляет обложку, управление и визуализатор. Тема From cover подбирает цвета по обложке. Синхронный текст появляется, если у трека он доступен.</p>
-</div><a class="story-shot" href="./volna-focus-goddess.png" data-feature-shot="2" aria-label="Увеличить снимок режима Focus"><img src="./volna-focus-goddess.png" width="1600" height="900" loading="lazy" decoding="async" alt="Режим Focus: тёплая палитра и широкая волна"></a></article>
-<article class="story alternates"><div><span class="key">/</span><h3>Не теряйся в своей библиотеке.</h3>
-<p>Volna раскладывает локальные треки по альбомам и исполнителям. Ищи по тегам, открывай карточку альбома и собирай очередь.</p>
-</div><a class="story-shot" href="./volna-artist.png" data-feature-shot="5" aria-label="Увеличить снимок карточки альбома"><img src="./volna-artist.png" width="1600" height="900" loading="lazy" decoding="async" alt="Список дорожек альбома с длительностью"></a></article>
-<div class="shortcut-note"><span class="key">v</span><p><strong>Столбцы, волна или символы.</strong> Визуализатор получает сигнал от монитора выхода PipeWire-Pulse.</p></div>
-</section>
-<section class="wrap gallery" id="screenshots" aria-labelledby="gallery-title">
-<div class="gallery-head"><div><p class="eyebrow mono">02 / Галерея</p><h2 id="gallery-title">Девять кадров Volna</h2><p class="gallery-help">Листай вбок. Нажми на кадр и выбери 2× или 3×.</p></div><div class="gallery-actions" id="gallery-controls" hidden><button type="button" class="ctrl" id="prev" aria-label="Предыдущий кадр">‹</button><span class="count" id="count" role="status">01 / 09</span><button type="button" class="ctrl" id="next" aria-label="Следующий кадр">›</button></div></div>
-<ul class="reel" id="reel" aria-label="Скриншоты из терминала" tabindex="0"><li class="slide" id="shot-1"><a href="./volna-albums.png" data-shot="0" aria-label="Увеличить кадр: Альбомы"><img width="1600" height="900" src="./volna-albums.png" alt="Сетка обложек локальной библиотеки" decoding="async" fetchpriority="high"></a><p class="caption"><b>Альбомы</b><span>Сетка обложек локальной библиотеки</span></p></li>
-<li class="slide" id="shot-2"><a href="./volna-focus-sunday.png" data-shot="1" aria-label="Увеличить кадр: Focus · циан"><img width="1600" height="900" src="./volna-focus-sunday.png" alt="Синяя волна и панель воспроизведения" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · циан</b><span>Синяя волна и панель воспроизведения</span></p></li>
-<li class="slide" id="shot-3"><a href="./volna-focus-goddess.png" data-shot="2" aria-label="Увеличить кадр: Focus · янтарь"><img width="1600" height="900" src="./volna-focus-goddess.png" alt="Тёплая палитра и широкая волна" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · янтарь</b><span>Тёплая палитра и широкая волна</span></p></li>
-<li class="slide" id="shot-4"><a href="./volna-focus.png" data-shot="3" aria-label="Увеличить кадр: Focus · обложка"><img width="1600" height="900" src="./volna-focus.png" alt="Обложка и информация о треке в Focus" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · обложка</b><span>Обложка и информация о треке в Focus</span></p></li>
-<li class="slide" id="shot-5"><a href="./volna-focus-half.png" data-shot="4" aria-label="Увеличить кадр: Focus · узкое окно"><img width="778" height="900" src="./volna-focus-half.png" alt="Обложка и метаданные в узком терминале" decoding="async" loading="lazy"></a><p class="caption"><b>Focus · узкое окно</b><span>Обложка и метаданные в узком терминале</span></p></li>
-<li class="slide" id="shot-6"><a href="./volna-artist.png" data-shot="5" aria-label="Увеличить кадр: Альбом изнутри"><img width="1600" height="900" src="./volna-artist.png" alt="Дорожки альбома с длительностью" decoding="async" loading="lazy"></a><p class="caption"><b>Альбом изнутри</b><span>Дорожки альбома с длительностью</span></p></li>
-<li class="slide" id="shot-7"><a href="./volna-library.png" data-shot="6" aria-label="Увеличить кадр: Библиотека"><img width="1600" height="900" src="./volna-library.png" alt="Навигация по библиотеке и названия треков" decoding="async" loading="lazy"></a><p class="caption"><b>Библиотека</b><span>Навигация по библиотеке и названия треков</span></p></li>
-<li class="slide" id="shot-8"><a href="./volna-tracks.png" data-shot="7" aria-label="Увеличить кадр: Треки"><img width="1600" height="900" src="./volna-tracks.png" alt="Длительность треков и панель воспроизведения" decoding="async" loading="lazy"></a><p class="caption"><b>Треки</b><span>Длительность треков и панель воспроизведения</span></p></li>
-<li class="slide" id="shot-9"><a href="./volna-crate-mix.png" data-shot="8" aria-label="Увеличить кадр: Crate Mix"><img width="1640" height="1051" src="./volna-crate-mix.png" alt="Случайная подборка внутри Volna" decoding="async" loading="lazy"></a><p class="caption"><b>Crate Mix</b><span>Случайная подборка внутри Volna</span></p></li></ul>
-<nav class="indices" aria-label="Номер скриншота"><a href="#shot-1" aria-current="true" aria-label="Кадр 1: Альбомы" class="index-link">01</a><a href="#shot-2" aria-label="Кадр 2: Focus · циан" class="index-link">02</a><a href="#shot-3" aria-label="Кадр 3: Focus · янтарь" class="index-link">03</a><a href="#shot-4" aria-label="Кадр 4: Focus · обложка" class="index-link">04</a><a href="#shot-5" aria-label="Кадр 5: Focus · узкое окно" class="index-link">05</a><a href="#shot-6" aria-label="Кадр 6: Альбом изнутри" class="index-link">06</a><a href="#shot-7" aria-label="Кадр 7: Библиотека" class="index-link">07</a><a href="#shot-8" aria-label="Кадр 8: Треки" class="index-link">08</a><a href="#shot-9" aria-label="Кадр 9: Crate Mix" class="index-link">09</a></nav>
-</section>
-<section class="wrap section install" id="install" aria-labelledby="install-title">
-<div><p class="eyebrow mono">03 / Установка</p><h2 id="install-title">Первый запуск</h2><p>Linux x86_64, glibc 2.43+ и <code>mpv</code>. Скачай архив и <code>SHA256SUMS.txt</code> в одну папку.</p><div class="actions"><a class="cta" href="https://github.com/wiseakk/Volna/releases/tag/v0.2.1">Страница релиза</a><a class="ghost" href="https://github.com/wiseakk/Volna#сборка-из-исходников">Из исходников</a></div></div>
-<div class="box"><div class="box-head"><span class="mono">В папке с архивом</span><button class="copy" id="copy" type="button" hidden>Копировать</button></div><pre><code id="commands">sha256sum -c SHA256SUMS.txt &amp;&amp;
-  tar -xzf Volna-0.2.1-linux-x86_64.tar.gz &amp;&amp;
-  cd Volna-0.2.1-linux-x86_64 &amp;&amp;
-  ./volna "$HOME/Music"</code></pre><p class="copy-status" id="copy-status" role="status"></p></div>
-</section>
-</main>
-<footer class="wrap foot"><span>Volna / Linux</span><a href="https://github.com/wiseakk/Volna">Исходный код на GitHub</a></footer>
-<dialog id="light" aria-labelledby="light-title"><div class="light-head"><strong id="light-title">Скриншот Volna</strong><button class="ctrl" id="close" type="button" autofocus>Закрыть</button></div><div class="light-stage" id="light-stage" tabindex="0" aria-label="Прокручиваемый скриншот"><img class="light-img" id="light-img" alt="" draggable="false"></div><div class="zoom-row" id="zoom-row" role="group" aria-label="Масштаб скриншота"><button type="button" class="ctrl zoom" data-zoom="1" aria-pressed="true">1×</button><button type="button" class="ctrl zoom" data-zoom="2" aria-pressed="false">2×</button><button type="button" class="ctrl zoom" data-zoom="3" aria-pressed="false">3×</button><span id="zoom-hint">Увеличь, чтобы прочитать детали</span></div><div class="light-controls"><button type="button" class="ctrl" id="light-prev" aria-label="Предыдущий скриншот">‹</button><span class="count" id="light-count" role="status">01 / 09</span><button type="button" class="ctrl" id="light-next" aria-label="Следующий скриншот">›</button></div></dialog>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Просмотр скриншота" aria-hidden="true">
+  <button class="lb-btn lb-close" type="button" aria-label="Закрыть">×</button>
+  <button class="lb-btn lb-prev" type="button" aria-label="Предыдущий скриншот">‹</button>
+  <figure>
+    <img id="lbImg" src="" alt="">
+    <figcaption id="lbCaption"></figcaption>
+  </figure>
+  <button class="lb-btn lb-next" type="button" aria-label="Следующий скриншот">›</button>
+</div>
+
 <script>
-(() => {
-  const get = id => document.getElementById(id);
-  const reel = get("reel");
-  const shots = [...reel.querySelectorAll("[data-shot]")];
-  const indices = [...document.querySelectorAll(".index-link")];
-  const count = get("count");
-  const prev = get("prev"), next = get("next");
-  const light = get("light"), lightImg = get("light-img");
-  const lightPrev = get("light-prev"), lightNext = get("light-next");
-  const stage = get("light-stage"), zoomButtons = [...document.querySelectorAll("[data-zoom]")].filter(b => b.tagName === "BUTTON");
-  let zoom = 1, drag = null;
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-  const format = i => String(i+1).padStart(2, "0") + " / " + String(shots.length).padStart(2, "0");
-  let active = 0, lightIdx = 0, opener = null, start = null;
-  let frame = 0;
-  function showState(i) {
-    active = i;
-    count.textContent = format(i);
-    prev.disabled = i === 0;
-    next.disabled = i === shots.length - 1;
-    indices.forEach((item, k) => k === i ? item.setAttribute("aria-current", "true") : item.removeAttribute("aria-current"));
+(function () {
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* scroll progress bar */
+  var progress = document.getElementById("progress");
+  function onScroll() {
+    var h = document.documentElement;
+    var max = h.scrollHeight - h.clientHeight;
+    progress.style.transform = "scaleX(" + (max > 0 ? h.scrollTop / max : 0) + ")";
   }
-  function offset(i) {
-    return shots[i].closest(".slide").offsetLeft;
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  /* reveal on scroll */
+  if ("IntersectionObserver" in window && !reduced) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("visible");
+          io.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12 });
+    document.querySelectorAll(".reveal").forEach(function (el) { io.observe(el); });
+  } else {
+    document.querySelectorAll(".reveal").forEach(function (el) { el.classList.add("visible"); });
   }
-  function move(i) {
-    if (i < 0 || i >= shots.length) return;
-    showState(i);
-    reel.scrollTo({left:offset(i),behavior:reduce.matches ? "auto" : "smooth"});
-  }
-  const hero = get("hero"), halo = hero.querySelector(".halo"), frameLink = hero.querySelector(".product-frame");
-  const fine = matchMedia("(hover: hover) and (pointer: fine)");
-  let fx = 0;
-  hero.addEventListener("pointermove", e => {
-    if (reduce.matches || !fine.matches) return;
-    if (fx) cancelAnimationFrame(fx);
-    const x = e.clientX, y = e.clientY;
-    fx = requestAnimationFrame(() => {
-      fx = 0;
-      const r = hero.getBoundingClientRect();
-      const f = frameLink.getBoundingClientRect();
-      halo.style.setProperty("--hx", ((x-r.left)/r.width*100).toFixed(0) + "%");
-      halo.style.setProperty("--hy", ((y-r.top)/r.height*100).toFixed(0) + "%");
-      frameLink.style.setProperty("--mx", ((x-f.left)/f.width*100).toFixed(0) + "%");
-      frameLink.style.setProperty("--my", ((y-f.top)/f.height*100).toFixed(0) + "%");
-    });
-  }, {passive:true});
-  hero.addEventListener("pointerleave", () => {
-    if (fx) { cancelAnimationFrame(fx); fx=0; }
-    halo.removeAttribute("style");
-    frameLink.removeAttribute("style");
+
+  /* equalizer bars: randomised durations and delays */
+  document.querySelectorAll(".eq").forEach(function (box) {
+    var count = box.classList.contains("strip") ? 40 : 26;
+    for (var i = 0; i < count; i++) {
+      var bar = document.createElement("span");
+      bar.style.animationDuration = (0.65 + Math.random() * 0.95).toFixed(2) + "s";
+      bar.style.animationDelay = (-Math.random() * 2).toFixed(2) + "s";
+      box.appendChild(bar);
+    }
   });
-  reel.addEventListener("scroll", () => {
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      let nearest = 0;
-      for (let i=1;i<shots.length;i++) if (Math.abs(offset(i)-reel.scrollLeft)<Math.abs(offset(nearest)-reel.scrollLeft)) nearest=i;
-      if (nearest !== active) showState(nearest);
-    });
-  }, {passive:true});
-  prev.addEventListener("click", () => move(active - 1));
-  next.addEventListener("click", () => move(active + 1));
-  indices.forEach((item,i) => item.addEventListener("click", e => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault(); move(i);
-  }));
-  function keys(e, step) {
-    const delta = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (delta) { e.preventDefault(); step(delta); }
+
+  /* dust particles drifting across the whole page */
+  var dustCanvas = document.getElementById("dust");
+  if (dustCanvas && dustCanvas.getContext) {
+    var dctx = dustCanvas.getContext("2d");
+    var parts = [];
+    var dW = 0, dH = 0;
+    var DUST_COLORS = [
+      [146, 234, 203], [146, 234, 203],
+      [105, 140, 250], [105, 140, 250],
+      [230, 237, 243]
+    ];
+    function dustResize() {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dW = window.innerWidth;
+      dH = window.innerHeight;
+      dustCanvas.width = Math.max(1, Math.round(dW * dpr));
+      dustCanvas.height = Math.max(1, Math.round(dH * dpr));
+      dctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      var count = Math.max(30, Math.min(90, Math.round(dW * dH / 16000)));
+      parts = [];
+      for (var i = 0; i < count; i++) {
+        parts.push({
+          x: Math.random() * dW,
+          y: Math.random() * dH,
+          r: 0.6 + Math.random() * 1.5,
+          v: 5 + Math.random() * 12,
+          phase: Math.random() * Math.PI * 2,
+          sway: 8 + Math.random() * 18,
+          alpha: 0.10 + Math.random() * 0.30,
+          tw: 0.5 + Math.random() * 1.5,
+          color: DUST_COLORS[(Math.random() * DUST_COLORS.length) | 0]
+        });
+      }
+    }
+    function dustDraw(t) {
+      dctx.clearRect(0, 0, dW, dH);
+      var span = dH + 40;
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i];
+        var y = (((p.y - t * p.v) % span) + span) % span - 20;
+        var x = p.x + Math.sin(t * 0.25 + p.phase) * p.sway;
+        var a = p.alpha * (0.55 + 0.45 * Math.sin(t * p.tw + p.phase * 3));
+        dctx.fillStyle = "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + "," +
+          Math.max(0, a).toFixed(3) + ")";
+        dctx.beginPath();
+        dctx.arc(x, y, p.r, 0, 6.2832);
+        dctx.fill();
+      }
+    }
+    dustResize();
+    if (reduced) {
+      dustDraw(3.7);
+    } else {
+      var dustRunning = false, dustRaf = 0;
+      function dustLoop(nowMs) {
+        dustDraw(nowMs / 1000);
+        dustRaf = requestAnimationFrame(dustLoop);
+      }
+      function dustStart() {
+        if (!dustRunning) { dustRunning = true; dustRaf = requestAnimationFrame(dustLoop); }
+      }
+      function dustStop() {
+        dustRunning = false;
+        cancelAnimationFrame(dustRaf);
+      }
+      document.addEventListener("visibilitychange", function () {
+        document.hidden ? dustStop() : dustStart();
+      });
+      addEventListener("resize", dustResize);
+      dustStart();
+    }
   }
-  reel.addEventListener("keydown", e => keys(e, d => move(active + d)));
-  showState(0);
-  get("gallery-controls").hidden = false;
-  function setZoom(level) {
-    const cx = zoom === 1 ? .5 : (stage.scrollLeft + stage.clientWidth / 2) / Math.max(1,stage.scrollWidth);
-    const cy = zoom === 1 ? .5 : (stage.scrollTop + stage.clientHeight / 2) / Math.max(1,stage.scrollHeight);
-    zoom = level;
-    stage.dataset.zoom = String(zoom);
-    stage.scrollLeft = zoom === 1 ? 0 : stage.scrollWidth * cx - stage.clientWidth / 2;
-    stage.scrollTop = zoom === 1 ? 0 : stage.scrollHeight * cy - stage.clientHeight / 2;
-    zoomButtons.forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.zoom) === zoom)));
-    get("zoom-hint").textContent = zoom === 1 ? "Увеличь, чтобы прочитать детали" : "Проведи по кадру, чтобы сдвинуть";
+
+  /* background: a 3d wave heightfield across the whole page, drawn with a
+     hand-rolled perspective projection on a plain 2d canvas. No libraries,
+     no WebGL. The camera follows the mouse with a soft parallax. */
+  var wavesCanvas = document.getElementById("bgwaves");
+  if (wavesCanvas && wavesCanvas.getContext) {
+    var wctx = wavesCanvas.getContext("2d");
+    var ROWS = 26, COLS = 72;
+    var X_MIN = -3.4, X_MAX = 3.4, Y_NEAR = 0.45, Y_FAR = 8.5;
+    var CAM_H = 1.25, CAM_D = 0.9;
+    var MINT = [146, 234, 203], BLUE = [105, 140, 250];
+    var W = 0, H = 0;
+
+    function resize() {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      wavesCanvas.width = Math.max(1, Math.round(W * dpr));
+      wavesCanvas.height = Math.max(1, Math.round(H * dpr));
+      wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function wave(x, y, t) {
+      return 0.30 * Math.sin(2.4 * x + t * 1.05) * Math.cos(0.85 * y + t * 0.65)
+           + 0.16 * Math.sin(4.6 * x - t * 1.5 + 0.9 * y)
+           + 0.10 * Math.cos(1.7 * y - t * 0.85 + 1.4 * x);
+    }
+
+    function project(x, y, z, yaw, cx, horizon, focal) {
+      var c = Math.cos(yaw), s = Math.sin(yaw);
+      var x1 = x * c - y * s;
+      var y1 = x * s + y * c;
+      var depth = CAM_D + y1;
+      if (depth < 0.2) return null;
+      var k = focal / depth;
+      return [cx + x1 * k, horizon + (CAM_H - z) * k];
+    }
+
+    function mix(a, b, t) {
+      return [
+        Math.round(a[0] + (b[0] - a[0]) * t),
+        Math.round(a[1] + (b[1] - a[1]) * t),
+        Math.round(a[2] + (b[2] - a[2]) * t)
+      ];
+    }
+
+    var yawNow = 0, yawTarget = 0;
+
+    function draw(t) {
+      wctx.clearRect(0, 0, W, H);
+      var cx = W / 2;
+      var horizon = H * 0.58;
+      var focal = H * 1.05;
+      yawNow += (yawTarget - yawNow) * 0.045;
+      var yaw = 0.08 * Math.sin(t * 0.16) + yawNow;
+      var bob = 0.04 * Math.sin(t * 0.4);
+      var i, j, p;
+
+      /* sparse longitudinal lines, drawn first so rows paint over them */
+      wctx.lineWidth = 1;
+      wctx.strokeStyle = "rgba(105,140,250,0.07)";
+      for (i = 0; i <= COLS; i += 9) {
+        wctx.beginPath();
+        var open = false;
+        for (j = 0; j < ROWS; j++) {
+          var yy = Y_NEAR + (Y_FAR - Y_NEAR) * (j / (ROWS - 1));
+          var xx = X_MIN + (X_MAX - X_MIN) * (i / COLS);
+          p = project(xx, yy, wave(xx, yy, t) + bob, yaw, cx, horizon, focal);
+          if (!p) { open = false; continue; }
+          if (open) wctx.lineTo(p[0], p[1]); else { wctx.moveTo(p[0], p[1]); open = true; }
+        }
+        wctx.stroke();
+      }
+
+      /* rows, far to near, mint near the viewer fading to blue at the horizon */
+      for (j = ROWS - 1; j >= 0; j--) {
+        var frac = j / (ROWS - 1);
+        var yy2 = Y_NEAR + (Y_FAR - Y_NEAR) * frac;
+        var col = mix(MINT, BLUE, frac);
+        var fade = 1 - frac;
+        wctx.strokeStyle = "rgba(" + col[0] + "," + col[1] + "," + col[2] + "," +
+          (0.05 + 0.42 * fade * fade).toFixed(3) + ")";
+        wctx.lineWidth = 0.8 + 1.6 * fade;
+        wctx.beginPath();
+        var started = false;
+        for (i = 0; i <= COLS; i++) {
+          var xx2 = X_MIN + (X_MAX - X_MIN) * (i / COLS);
+          p = project(xx2, yy2, wave(xx2, yy2, t) + bob, yaw, cx, horizon, focal);
+          if (!p) { started = false; continue; }
+          if (started) wctx.lineTo(p[0], p[1]); else { wctx.moveTo(p[0], p[1]); started = true; }
+        }
+        wctx.stroke();
+      }
+    }
+
+    resize();
+    if (reduced) {
+      draw(2.3);
+    } else {
+      var wRunning = false, wRaf = 0;
+      function waveLoop(now) {
+        draw(now / 1000);
+        wRaf = requestAnimationFrame(waveLoop);
+      }
+      function waveStart() {
+        if (!wRunning) { wRunning = true; wRaf = requestAnimationFrame(waveLoop); }
+      }
+      function waveStop() {
+        wRunning = false;
+        cancelAnimationFrame(wRaf);
+      }
+      document.addEventListener("visibilitychange", function () {
+        document.hidden ? waveStop() : waveStart();
+      });
+      addEventListener("resize", function () { resize(); draw(performance.now() / 1000); });
+
+      /* mouse parallax: waves lean towards the cursor, glows drift the other way */
+      var glowEl = document.getElementById("bgGlow");
+      addEventListener("mousemove", function (e) {
+        var mx = e.clientX / Math.max(1, window.innerWidth) - 0.5;
+        var my = e.clientY / Math.max(1, window.innerHeight) - 0.5;
+        yawTarget = mx * 0.30;
+        if (glowEl) {
+          glowEl.style.transform = "translate(" + (-mx * 30).toFixed(1) + "px," +
+            (-my * 22).toFixed(1) + "px)";
+        }
+      }, { passive: true });
+      waveStart();
+    }
   }
-  function showLight(i) {
-    if (i < 0 || i >= shots.length) return;
-    lightIdx = i;
-    setZoom(1);
-    lightImg.src = shots[i].href;
-    lightImg.alt = shots[i].querySelector("img").alt;
-    get("light-title").textContent = shots[i].nextElementSibling.querySelector("b").textContent;
-    get("light-count").textContent = format(i);
-    lightPrev.disabled = i === 0;
-    lightNext.disabled = i === shots.length - 1;
+
+  /* lightbox: click any screenshot to enlarge it, arrows to flip through */
+  var lightbox = document.getElementById("lightbox");
+  if (lightbox) {
+    var lbImg = document.getElementById("lbImg");
+    var lbCaption = document.getElementById("lbCaption");
+    var shots = [];
+    document.querySelectorAll(".shot img, .g-card img").forEach(function (img) {
+      shots.push(img);
+      img.setAttribute("role", "button");
+      img.setAttribute("tabindex", "0");
+      img.setAttribute("aria-label", "Увеличить скриншот");
+    });
+    var lbIndex = 0, lbLastFocus = null;
+
+    function lbShow(i) {
+      lbIndex = (i + shots.length) % shots.length;
+      var img = shots[lbIndex];
+      lbImg.src = img.getAttribute("src");
+      lbImg.alt = img.getAttribute("alt") || "";
+      var fig = img.closest ? img.closest("figure") : null;
+      var cap = fig ? fig.querySelector("figcaption") : null;
+      lbCaption.textContent = cap ? cap.textContent : "";
+    }
+    function lbOpen(i) {
+      lbLastFocus = document.activeElement;
+      lbShow(i);
+      lightbox.classList.add("open");
+      lightbox.setAttribute("aria-hidden", "false");
+      document.body.style.overflow = "hidden";
+      lightbox.querySelector(".lb-close").focus();
+    }
+    function lbClose() {
+      lightbox.classList.remove("open");
+      lightbox.setAttribute("aria-hidden", "true");
+      document.body.style.overflow = "";
+      if (lbLastFocus && lbLastFocus.focus) lbLastFocus.focus();
+    }
+
+    shots.forEach(function (img) {
+      img.addEventListener("click", function () { lbOpen(shots.indexOf(img)); });
+      img.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+          e.preventDefault();
+          lbOpen(shots.indexOf(img));
+        }
+      });
+    });
+
+    lightbox.querySelector(".lb-close").addEventListener("click", lbClose);
+    lightbox.querySelector(".lb-prev").addEventListener("click", function () { lbShow(lbIndex - 1); });
+    lightbox.querySelector(".lb-next").addEventListener("click", function () { lbShow(lbIndex + 1); });
+    lightbox.addEventListener("click", function (e) {
+      if (e.target === lightbox) lbClose();
+    });
+    addEventListener("keydown", function (e) {
+      if (!lightbox.classList.contains("open")) return;
+      if (e.key === "Escape") lbClose();
+      else if (e.key === "ArrowLeft") lbShow(lbIndex - 1);
+      else if (e.key === "ArrowRight") lbShow(lbIndex + 1);
+    });
   }
-  if (typeof light.showModal === "function") {
-    const bind = (shot,i) => shot.addEventListener("click", e => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      e.preventDefault(); opener = shot; light.showModal(); showLight(i);
+
+  /* 3d tilt on hover for screenshots and gallery cards */
+  var finePointer = window.matchMedia("(pointer: fine)").matches;
+  function tilt(el, max) {
+    el.addEventListener("mousemove", function (e) {
+      if (el.classList.contains("reveal") && !el.classList.contains("visible")) return;
+      var r = el.getBoundingClientRect();
+      var px = (e.clientX - r.left) / r.width - 0.5;
+      var py = (e.clientY - r.top) / r.height - 0.5;
+      el.style.transform = "perspective(700px) rotateX(" + (-py * max).toFixed(2) +
+        "deg) rotateY(" + (px * max).toFixed(2) + "deg)";
     });
-    shots.forEach(bind);
-    document.querySelectorAll("[data-feature-shot]").forEach(a => bind(a, Number(a.dataset.featureShot)));
-    zoomButtons.forEach(b => b.addEventListener("click", () => setZoom(Number(b.dataset.zoom))));
-    get("close").addEventListener("click", () => light.close());
-    light.addEventListener("close", () => { const trigger = opener; opener = null; trigger?.focus({preventScroll:true}); });
-    light.addEventListener("keydown", e => {
-      if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(Math.min(3,zoom+1)); }
-      else if (e.key === "-") { e.preventDefault(); setZoom(Math.max(1,zoom-1)); }
-      else if (!(zoom > 1 && e.target === stage)) keys(e, d => showLight(lightIdx + d));
-    });
-    stage.addEventListener("pointerdown", e => {
-      if (zoom === 1 || e.pointerType !== "mouse" || e.button !== 0) return;
-      drag = [e.clientX,e.clientY,stage.scrollLeft,stage.scrollTop];
-      stage.setPointerCapture(e.pointerId);
-      stage.setAttribute("data-dragging","");
-      e.preventDefault();
-    });
-    stage.addEventListener("pointermove", e => {
-      if (!drag) return;
-      stage.scrollLeft = drag[2] + drag[0] - e.clientX;
-      stage.scrollTop = drag[3] + drag[1] - e.clientY;
-    });
-    for (const evt of ["pointerup","pointercancel","lostpointercapture"]) stage.addEventListener(evt, () => { drag=null; stage.removeAttribute("data-dragging"); });
-    lightPrev.addEventListener("click", () => showLight(lightIdx - 1));
-    lightNext.addEventListener("click", () => showLight(lightIdx + 1));
-    lightImg.addEventListener("pointerdown", e => { if(zoom === 1 && e.isPrimary && e.pointerType === "touch") start=[e.clientX,e.clientY]; });
-    lightImg.addEventListener("pointercancel", () => { start = null; });
-    lightImg.addEventListener("pointerup", e => {
-      if (!start) return;
-      const dx = e.clientX-start[0], dy = e.clientY-start[1];
-      start = null;
-      if (Math.abs(dx) > 46 && Math.abs(dx) > 1.4*Math.abs(dy)) showLight(lightIdx + (dx < 0 ? 1 : -1));
-    });
+    el.addEventListener("mouseleave", function () { el.style.transform = ""; });
   }
-  if (navigator.clipboard?.writeText) {
-    const copy = get("copy");
-    copy.hidden = false;
-    copy.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(get("commands").textContent); get("copy-status").textContent = "Команды скопированы."; }
-      catch { get("copy-status").textContent = "Выдели команды и скопируй их вручную."; }
-    });
+  if (finePointer && !reduced) {
+    document.querySelectorAll(".shot img").forEach(function (el) { tilt(el, 3); });
+    document.querySelectorAll(".g-card").forEach(function (card) { tilt(card, 6); });
   }
+
+  /* copy buttons for code blocks */
+  document.querySelectorAll(".code pre").forEach(function (pre) {
+    var btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "копировать";
+    btn.addEventListener("click", function () {
+      var text = pre.textContent;
+      function done(ok) {
+        btn.textContent = ok ? "✓ скопировано" : "ошибка";
+        setTimeout(function () { btn.textContent = "копировать"; }, 1400);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      } else {
+        done(false);
+      }
+    });
+    pre.parentElement.appendChild(btn);
+  });
 })();
 </script>
+
 </body>
 </html>
