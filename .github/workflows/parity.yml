@@ -140,16 +140,23 @@ jobs:
             "$stage/mpv", "$stage/volna-slskd" | Out-Null
           Copy-Item target/release/volna.exe "$stage/volna.exe"
           Copy-Item volna-launch.exe "$stage/volna-launch.exe"
-          Copy-Item packaging/windows/wezterm.toml "$stage/wezterm.toml"
-          # WezTerm keeps its mesa/ subfolder: the renderer loads the
-          # software GL driver by relative path. The release archive
-          # carries a top-level version folder.
+          # WezTerm parses --config-file as Lua only; the archive ships a
+          # real wezterm.lua (a TOML config exits with "unexpected symbol
+          # near #" before any window opens — verified on a Windows 10 VM).
+          Copy-Item packaging/windows/wezterm.lua "$stage/wezterm.lua"
+          # WezTerm's glium renderer needs a reasonably modern OpenGL
+          # driver; VMs with only the basic display adapter fail with
+          # "OpenGL implementation is too old for glium". The upstream zip
+          # carries Mesa's llvmpipe driver in a mesa/ subfolder, but this
+          # build does not load it from there, so the archive puts
+          # opengl32.dll directly next to wezterm-gui.exe: the Windows DLL
+          # search prefers the executable's own directory, so the bundled
+          # software GL driver wins over a stale system one (verified on a
+          # Windows 10 VM: the window opens and Volna sees its files).
           $wt = 'wezterm-unpacked/WezTerm-windows-20240203-110809-5046fc22'
           Copy-Item "$wt/wezterm-gui.exe", "$wt/wezterm.exe", "$wt/conpty.dll", `
             "$wt/libEGL.dll", "$wt/libGLESv2.dll", "$wt/OpenConsole.exe", `
-            "$wt/strip-ansi-escapes.exe" "$stage/wezterm/"
-          New-Item -ItemType Directory "$stage/wezterm/mesa" | Out-Null
-          Copy-Item "$wt/mesa/opengl32.dll" "$stage/wezterm/mesa/"
+            "$wt/strip-ansi-escapes.exe", "$wt/mesa/opengl32.dll" "$stage/wezterm/"
           # Volna spawns mpv/mpv.exe with --no-video --no-config, so the
           # package's fonts.conf and installer helpers are not needed.
           Copy-Item mpv-unpacked/mpv.exe, mpv-unpacked/d3dcompiler_43.dll "$stage/mpv/"
@@ -163,7 +170,8 @@ jobs:
           Push-Location $stage
           try {
             $lines = foreach ($f in 'volna.exe', 'volna-launch.exe', `
-              'wezterm/wezterm-gui.exe', 'wezterm/wezterm.exe', 'mpv/mpv.exe', `
+              'wezterm/wezterm-gui.exe', 'wezterm/wezterm.exe', `
+              'wezterm/opengl32.dll', 'mpv/mpv.exe', `
               'volna-slskd/slskd.exe', 'README.md', 'README-PARITY-RU.txt', `
               'SLSKD-NOTICE.md', 'THIRD_PARTY_NOTICES.md') {
               $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()

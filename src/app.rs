@@ -486,6 +486,24 @@ pub fn kitty_enabled_for(config: &Config) -> bool {
     }
 }
 
+/// Appends a player failure to the diagnostics log beside the config so the
+/// reason survives the toast and stays available after the fact. Writing
+/// the log must never interfere with playback, so failures are ignored.
+fn append_error_log(config_dir: &std::path::Path, message: &str) {
+    use std::io::Write;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(config_dir.join("volna-error.log"))
+    {
+        let _ = writeln!(file, "{secs} {message}");
+    }
+}
+
 fn shuffle_indices(slice: &mut [usize], state: &mut u64) {
     let len = slice.len();
     if len < 2 {
@@ -5056,6 +5074,7 @@ impl App {
                 self.awaiting_load = false;
                 self.load_deadline = None;
                 self.mpv_error = Some(message.clone());
+                append_error_log(&self.paths.config_dir, &message);
                 self.toast_error(message);
             }
         }
@@ -5927,9 +5946,9 @@ impl App {
             self.active = false;
             self.paused = true;
             self.ended = false;
-            self.mpv_error = Some(
-                "Playback did not start: mpv stayed silent (the track may be unreachable)".into(),
-            );
+            let detail = "Playback did not start: mpv stayed silent (the track may be unreachable)";
+            self.mpv_error = Some(detail.to_string());
+            append_error_log(&self.paths.config_dir, detail);
             self.toast_error("Playback did not start in time; the track may be unreachable");
             self.state_dirty = true;
             self.redraw_requested = true;

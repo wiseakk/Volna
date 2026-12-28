@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
-#[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -688,16 +687,32 @@ fn mpv_program() -> PathBuf {
     bundled_mpv().unwrap_or_else(|| PathBuf::from("mpv"))
 }
 
+/// Human-readable exit status. Windows loader-level failures (a missing or
+/// mismatched DLL, for example) surface as NTSTATUS codes, so the raw value
+/// is also shown in hex — the spelling Event Viewer and debuggers use.
+#[cfg(windows)]
+fn describe_exit(status: &std::process::ExitStatus) -> String {
+    match status.code() {
+        Some(code) => format!("{status} (0x{:X})", code as u32),
+        None => status.to_string(),
+    }
+}
+
+#[cfg(not(windows))]
+fn describe_exit(status: &std::process::ExitStatus) -> String {
+    status.to_string()
+}
+
 #[cfg(unix)]
-fn spawn_mpv(socket: &Path, volume: f64, muted: bool) -> std::io::Result<Child> {
-    let cmd = Command::new(mpv_program());
+fn spawn_mpv(program: &Path, socket: &Path, volume: f64, muted: bool) -> std::io::Result<Child> {
+    let cmd = Command::new(program);
     let ipc = format!("--input-ipc-server={}", socket.to_string_lossy());
     spawn_mpv_inner(cmd, ipc, volume, muted)
 }
 
 #[cfg(windows)]
-fn spawn_mpv(pipe: &str, volume: f64, muted: bool) -> std::io::Result<Child> {
-    let cmd = Command::new(mpv_program());
+fn spawn_mpv(program: &Path, pipe: &str, volume: f64, muted: bool) -> std::io::Result<Child> {
+    let cmd = Command::new(program);
     let ipc = format!("--input-ipc-server={pipe}");
     spawn_mpv_inner(cmd, ipc, volume, muted)
 }
@@ -775,20 +790,28 @@ fn worker_main(
         drain_until_shutdown(cmd_rx);
         return;
     }
+    let program = mpv_program();
     let mut child = match spawn_mpv(
+        &program,
         &endpoint,
         mpv_volume(initial_volume, initial_gain),
         initial_muted,
     ) {
         Ok(child) => child,
         Err(err) => {
+            // Name the binary that was tried: the archive ships one next to
+            // the player, source builds fall back to PATH, and the two
+            // failures look identical without the path.
             on_event(PlayerEvent::Error(
                 if err.kind() == std::io::ErrorKind::NotFound {
-                    "mpv was not found. The full Volna archive ships mpv next \
-                     to the player; otherwise install mpv and try again."
-                        .into()
+                    format!(
+                        "mpv was not found at {}. The full Volna archive ships \
+                         mpv next to the player; otherwise install mpv and \
+                         try again.",
+                        program.display()
+                    )
                 } else {
-                    format!("Could not start mpv: {err}")
+                    format!("Could not start mpv at {}: {err}", program.display())
                 },
             ));
             drain_until_shutdown(cmd_rx);
@@ -802,7 +825,13 @@ fn worker_main(
             .try_wait()
             .ok()
             .flatten()
-            .map(|status| format!("mpv exited during startup ({status})"))
+            .map(|status| {
+                format!(
+                    "mpv exited during startup ({}); binary: {}",
+                    describe_exit(&status),
+                    program.display()
+                )
+            })
             .unwrap_or_else(|| "Could not connect to mpv IPC".to_string());
         cleanup_orphans(&endpoint, Some(&mut child));
         on_event(PlayerEvent::Error(message));
