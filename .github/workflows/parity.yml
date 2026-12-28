@@ -331,10 +331,19 @@ jobs:
               -Dtests=disabled -Dintrospection=disabled -Ddocs=disabled \
               -Dutilities=disabled && \
               ninja -C build && ninja -C build install )
-          # libass keeps CoreText (system framework) for font fallback;
-          # fontconfig and libunibreak are auto-detected and silently off.
+          # libass font handling: the runner image preinstalls a Homebrew
+          # fontconfig, so auto-detection would pull it in; its
+          # fontconfig.pc leaks "-lintl -lm" into the static closure and
+          # macOS has no system libintl, so mpv would link against
+          # /usr/local/opt/gettext/lib/libintl.8.dylib — a keg path that
+          # does not exist on user machines. Volna drives mpv with
+          # --no-video and never renders subtitles, so fontconfig is
+          # disabled here; CoreText (the native macOS font provider, a
+          # system framework) stays on, which also satisfies configure's
+          # "at least one system font provider" guard. libunibreak stays
+          # auto (absent on the runner, silently off).
           ( cd libass-0.17.5 && ./configure --prefix="$DEP" \
-              --enable-static --disable-shared && \
+              --enable-static --disable-shared --disable-fontconfig && \
               make -j"$(sysctl -n hw.ncpu)" && make install )
 
           pkg-config --modversion libplacebo libass
