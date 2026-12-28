@@ -392,6 +392,10 @@ pub struct HitAreas {
     pub album_view_control: Option<Rect>,
     /// Collapse/expand arrow on the sidebar boundary.
     pub sidebar_toggle: Option<Rect>,
+    /// Visible Soulseek entry: the sidebar row (wide screens) or the
+    /// tab-strip item (narrow screens). Clicking it opens the search or the
+    /// sign-in modal.
+    pub soulseek_entry: Option<Rect>,
     pub list: Option<Rect>,
     pub(crate) scrollbar: Option<ScrollbarHit>,
     pub(crate) focus_lyrics: Option<FocusLyricHits>,
@@ -601,7 +605,8 @@ pub struct App {
     catalog_request: u64,
     catalog_exporting: bool,
     soulseek_busy: bool,
-    soulseek_session: Option<std::sync::Arc<managed::Session>>,
+    /// Read by the sidebar/tab entry to show the connection dot.
+    pub(crate) soulseek_session: Option<std::sync::Arc<managed::Session>>,
     soulseek_login_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Download the current search modal shows progress for, if any.
     pub soulseek_download: Option<SoulseekDownload>,
@@ -1533,6 +1538,7 @@ impl App {
             KeyAction::SortCycle => self.cycle_sort(1),
             KeyAction::SortReverse => self.toggle_sort_direction(),
             KeyAction::AlbumView => self.cycle_album_view(),
+            KeyAction::Soulseek => self.open_soulseek(),
         }
     }
 
@@ -1666,6 +1672,18 @@ impl App {
     }
 
     fn open_soulseek(&mut self) {
+        if let Some(session) = &self.soulseek_session
+            && !session.alive()
+        {
+            // The bundled client died mid-session: reconnect through the
+            // login flow (saved credentials sign straight back in) instead
+            // of showing a search that can never succeed. Playback is never
+            // touched, so this is a reconnect without restarting Volna.
+            self.soulseek_session = None;
+            self.toast_info("Soulseek connection lost; sign in again");
+            self.show_soulseek_login(true);
+            return;
+        }
         if self.soulseek_session.is_some() || soulseek::external_selected(&self.paths.config_dir) {
             self.show_soulseek_search();
         } else {
@@ -3093,6 +3111,10 @@ impl App {
                     .find(|(rect, _)| rect.contains(pos))
                 {
                     self.switch_view(view);
+                    return;
+                }
+                if rect_contains(self.hits.soulseek_entry, pos) {
+                    self.open_soulseek();
                     return;
                 }
                 if rect_contains(self.hits.back_button, pos) {
@@ -6063,6 +6085,58 @@ mod tests {
             track("d", "Delta", "Fourth", "Four"),
             track("e", "Epsilon", "Fifth", "Five"),
         ]
+    }
+
+    /// The Soulseek entry opens the sign-in modal, or the search modal when
+    /// an external slskd is selected through the environment.
+    fn assert_soulseek_modal_open(app: &App) {
+        if crate::soulseek::external_selected(&app.paths.config_dir) {
+            assert!(matches!(app.modal, Some(Modal::Soulseek { .. })));
+        } else {
+            assert!(matches!(app.modal, Some(Modal::SoulseekLogin { .. })));
+        }
+    }
+
+    #[test]
+    fn soulseek_opens_from_f6_and_from_a_rebound_key() {
+        let (mut app, base) = test_app("soulseek-keyboard");
+        // Default binding: F6.
+        app.handle_key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
+        assert_soulseek_modal_open(&app);
+        app.modal = None;
+        // Rebind to a letter through config; the letter opens the same modal.
+        app.config.keys.soulseek = "l".into();
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert_soulseek_modal_open(&app);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn dead_soulseek_session_reopens_login_without_touching_playback() {
+        let (mut app, base) = test_app("soulseek-dead-session");
+        let runtime = base.join("slskd-runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let mut child = crate::soulseek::managed::spawn_shell("exit 0");
+        crate::soulseek::managed::wait_until_exited(&mut child);
+        app.soulseek_session = Some(std::sync::Arc::new(crate::soulseek::managed::test_session(
+            child,
+            &runtime,
+            base.join("downloads"),
+        )));
+        // Playback state that must survive the reconnect untouched.
+        app.queue = sample_tracks();
+        app.current = Some(0);
+        app.paused = true;
+        app.open_soulseek();
+        assert!(
+            app.soulseek_session.is_none(),
+            "dead session must be dropped so a fresh one can sign in"
+        );
+        assert!(matches!(app.modal, Some(Modal::SoulseekLogin { .. })));
+        assert_eq!(app.queue.len(), 5);
+        assert_eq!(app.current, Some(0));
+        assert!(app.paused);
+        finish(&mut app, base);
     }
 
     #[test]

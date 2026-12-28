@@ -334,6 +334,7 @@ pub struct KeyBindings {
     pub sort_cycle: String,
     pub sort_reverse: String,
     pub album_view: String,
+    pub soulseek: String,
 }
 
 impl Default for KeyBindings {
@@ -353,6 +354,7 @@ impl Default for KeyBindings {
             sort_cycle: "o".into(),
             sort_reverse: "O".into(),
             album_view: "V".into(),
+            soulseek: "f6".into(),
         }
     }
 }
@@ -373,10 +375,11 @@ pub enum KeyAction {
     SortCycle,
     SortReverse,
     AlbumView,
+    Soulseek,
 }
 
 impl KeyBindings {
-    fn bindings(&self) -> [(&str, KeyAction); 14] {
+    fn bindings(&self) -> [(&str, KeyAction); 15] {
         [
             (&self.quit, KeyAction::Quit),
             (&self.help, KeyAction::Help),
@@ -392,6 +395,7 @@ impl KeyBindings {
             (&self.sort_cycle, KeyAction::SortCycle),
             (&self.sort_reverse, KeyAction::SortReverse),
             (&self.album_view, KeyAction::AlbumView),
+            (&self.soulseek, KeyAction::Soulseek),
         ]
     }
 

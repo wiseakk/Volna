@@ -40,7 +40,9 @@ impl fmt::Debug for Credentials {
 
 pub struct Session {
     pub download_dir: PathBuf,
-    child: Child,
+    /// Behind a mutex so `alive` can reap the exit status through a shared
+    /// reference; the UI polls it while search workers hold the session.
+    child: std::sync::Mutex<Child>,
     runtime: PathBuf,
     key: String,
     port: u16,
@@ -53,8 +55,10 @@ impl fmt::Debug for Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         let _ = fs::remove_dir_all(&self.runtime);
     }
 }
@@ -458,9 +462,9 @@ pub fn connect(
         let _ = fs::remove_dir_all(&runtime);
         "Could not start the local Soulseek client"
     })?;
-    let mut session = Session {
+    let session = Session {
         download_dir: download_dir.to_owned(),
-        child,
+        child: std::sync::Mutex::new(child),
         runtime,
         key,
         port,
@@ -468,7 +472,7 @@ pub fn connect(
     };
     let deadline = Instant::now() + Duration::from_secs(18);
     while Instant::now() < deadline && !cancelled.load(Ordering::Acquire) {
-        if session.child.try_wait().ok().flatten().is_some() {
+        if !session.alive() {
             return Err("Soulseek client exited; check if slskd is already running");
         }
         if request::<ServerState>(port, &session.key, "/api/v0/server", None)
@@ -487,7 +491,26 @@ pub fn connect(
 
 impl Session {
     pub fn search(&self, query: &str) -> SearchResult {
+        if !self.alive() {
+            // The companion exited (crash, kill, or port conflict), so no
+            // request can ever succeed. Say so directly instead of letting
+            // the search blame the query or the network; Ctrl+L signs a
+            // fresh session in without restarting Volna.
+            return Err("Soulseek client stopped; sign in again with Ctrl+L");
+        }
         search_at(query, self.port, &self.key)
+    }
+
+    /// True while the bundled slskd process is still running. A child that
+    /// already exited can never serve a search, which lets Volna offer the
+    /// login flow (a reconnect) instead of a dead-end search modal. A locked
+    /// mutex (another poll in flight) counts as alive so a race never
+    /// reports a healthy session as dead.
+    pub fn alive(&self) -> bool {
+        self.child
+            .lock()
+            .map(|mut child| child.try_wait().ok().flatten().is_none())
+            .unwrap_or(true)
     }
 
     /// Loopback endpoint for the download worker, which shares one code path
@@ -495,6 +518,62 @@ impl Session {
     pub fn endpoint(&self) -> (u16, String) {
         (self.port, self.key.clone())
     }
+}
+
+/// Test-only session over an arbitrary child process. The runtime folder is
+/// owned by the caller; `Session::drop` removes it. Port 1 keeps any stray
+/// request off real services.
+#[cfg(test)]
+pub(crate) fn test_session(child: Child, runtime: &Path, download_dir: PathBuf) -> Session {
+    Session {
+        download_dir,
+        child: std::sync::Mutex::new(child),
+        runtime: runtime.to_path_buf(),
+        key: "test-key-0123456789abcdef".into(),
+        port: 1,
+        parent_lifetime: None,
+    }
+}
+
+/// Spawns a one-line shell command; the liveness tests run on every platform
+/// CI uses.
+#[cfg(test)]
+pub(crate) fn spawn_shell(script: &str) -> Child {
+    if cfg!(windows) {
+        Command::new("cmd")
+            .args(["/C", script])
+            .spawn()
+            .expect("cmd")
+    } else {
+        Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .spawn()
+            .expect("sh")
+    }
+}
+
+/// A companion that stays alive long enough for the assertions around it.
+#[cfg(test)]
+pub(crate) fn live_script() -> &'static str {
+    if cfg!(windows) {
+        "ping -n 31 127.0.0.1 >nul"
+    } else {
+        "sleep 30"
+    }
+}
+
+/// Blocks until the child exits so liveness assertions are deterministic.
+#[cfg(test)]
+pub(crate) fn wait_until_exited(child: &mut Child) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if child.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("child did not exit in time");
 }
 
 #[cfg(test)]
@@ -524,5 +603,42 @@ mod tests {
         File::create(dir.join(MARKER)).unwrap();
         assert!(has_saved(&dir));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn exited_companion_is_dead_and_search_refuses_before_the_network() {
+        let base =
+            std::env::temp_dir().join(format!("volna-managed-dead-{}", random_hex().unwrap()));
+        fs::create_dir_all(&base).unwrap();
+        let mut child = spawn_shell("exit 0");
+        wait_until_exited(&mut child);
+        let session = test_session(child, &base, base.join("downloads"));
+        // std guarantees the exit status repeats, so every poll agrees.
+        assert!(!session.alive());
+        assert!(!session.alive());
+        let err = session.search("must not reach the network").unwrap_err();
+        assert!(err.contains("stopped"), "unexpected error: {err}");
+        drop(session);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn running_companion_stays_alive_and_search_reaches_the_request_layer() {
+        let base =
+            std::env::temp_dir().join(format!("volna-managed-live-{}", random_hex().unwrap()));
+        fs::create_dir_all(&base).unwrap();
+        let child = spawn_shell(live_script());
+        let session = test_session(child, &base, base.join("downloads"));
+        assert!(session.alive());
+        assert!(session.alive());
+        // Nothing listens on port 1, so the request layer — not the
+        // liveness gate — reports the failure.
+        let err = session.search("probe").unwrap_err();
+        assert!(
+            err.contains("Cannot reach") || err.contains("curl"),
+            "unexpected error: {err}"
+        );
+        drop(session); // kills the child
+        let _ = fs::remove_dir_all(&base);
     }
 }

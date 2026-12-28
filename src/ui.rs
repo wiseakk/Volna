@@ -712,12 +712,31 @@ fn draw_tabs(buf: &mut Buffer, area: Rect, app: &mut App) {
     let theme = app.theme;
     let bg = theme.surface;
     fill_rect(buf, area, style(&theme, theme.muted, bg));
+    // The Soulseek entry joins the view tabs so narrow screens (which have
+    // no sidebar) still get a visible, clickable point. When the six tabs
+    // cannot fit, the number prefixes drop so the entry stays on screen;
+    // the number keys keep working as shortcuts either way.
+    let soulseek_label = " ⌕ Soulseek ";
+    let soulseek_w = display_width(soulseek_label) as u16;
+    let view_label = |view: View, numbered: bool| {
+        if numbered {
+            format!(" {} {} ", view.key(), view.title())
+        } else {
+            format!(" {} ", view.title())
+        }
+    };
+    let full_w: u16 = View::ALL
+        .iter()
+        .map(|view| display_width(&view_label(*view, true)) as u16)
+        .sum::<u16>()
+        + soulseek_w;
+    let numbered = full_w <= area.width;
     let mut cx = area.x;
     for view in View::ALL {
         if cx >= area.right() {
             break;
         }
-        let label = format!(" {} {} ", view.key(), view.title());
+        let label = view_label(view, numbered);
         let w = display_width(&label) as u16;
         let avail = area.right().saturating_sub(cx).min(w);
         let selected = app.view == view && app.detail.is_none();
@@ -742,6 +761,34 @@ fn draw_tabs(buf: &mut Buffer, area: Rect, app: &mut App) {
         );
         app.hits.tab_items.push((rect, view));
         cx = cx.saturating_add(w);
+    }
+    // The Soulseek tab comes last; highlighted while its modal is open.
+    if cx < area.right() {
+        let avail = area.right().saturating_sub(cx).min(soulseek_w);
+        let open = matches!(
+            app.modal,
+            Some(Modal::Soulseek { .. }) | Some(Modal::SoulseekLogin { .. })
+        );
+        let (fg, bg_row, bold) = if open {
+            (theme.accent, theme.surface_hi, true)
+        } else {
+            (theme.muted, bg, false)
+        };
+        let mut st = style(&theme, fg, bg_row);
+        if bold {
+            st = st.add_modifier(Modifier::BOLD);
+        }
+        let rect = Rect::new(cx, area.y, avail, 1);
+        fill_rect(buf, rect, st);
+        put(
+            buf,
+            cx + 1,
+            area.y,
+            avail.saturating_sub(1),
+            soulseek_label.trim_start(),
+            st,
+        );
+        app.hits.soulseek_entry = Some(rect);
     }
 }
 
@@ -802,7 +849,11 @@ fn draw_sidebar(buf: &mut Buffer, layout: &Layout, sidebar: Rect, app: &mut App)
     }
     if y < bottom {
         drawn_rows.push((View::Settings, y, String::new()));
+        y += 1;
     }
+    // The visible Soulseek entry sits below Settings. The bottom status row
+    // stays reserved, so the entry only appears when a row above it is free.
+    let soulseek_row = (y + 1 < bottom).then_some(y);
     for (view, row_y, count) in drawn_rows {
         let selected = app.view == view && app.detail.is_none();
         let row_bg = if selected { theme.surface_hi } else { bg };
@@ -853,6 +904,66 @@ fn draw_sidebar(buf: &mut Buffer, layout: &Layout, sidebar: Rect, app: &mut App)
             );
         }
         app.hits.sidebar_items.push((hit, view));
+    }
+    if let Some(row_y) = soulseek_row {
+        // Highlighted while a Soulseek modal is open, like a selected view.
+        let open = matches!(
+            app.modal,
+            Some(Modal::Soulseek { .. }) | Some(Modal::SoulseekLogin { .. })
+        );
+        let row_bg = if open { theme.surface_hi } else { bg };
+        let hit = Rect::new(hit_x, row_y, hit_w, 1);
+        if open {
+            fill_rect(buf, hit, style(&theme, theme.text, row_bg));
+            put(
+                buf,
+                hit_x,
+                row_y,
+                1,
+                "▌",
+                style(&theme, theme.accent, row_bg),
+            );
+        }
+        let icon_fg = if open { theme.accent } else { theme.muted };
+        let name_style = if open {
+            style(&theme, theme.text, row_bg).add_modifier(Modifier::BOLD)
+        } else {
+            style(&theme, theme.text, row_bg)
+        };
+        put(
+            buf,
+            sidebar.x,
+            row_y,
+            1,
+            "⌕",
+            style(&theme, icon_fg, row_bg),
+        );
+        put(
+            buf,
+            sidebar.x + 2,
+            row_y,
+            sidebar.width.saturating_sub(2),
+            "Soulseek",
+            name_style,
+        );
+        if let Some(session) = &app.soulseek_session {
+            // Connection dot: filled while the bundled client runs, hollow
+            // once it has exited, so the re-login path is obvious.
+            let (dot, color) = if session.alive() {
+                ("●", theme.success)
+            } else {
+                ("○", theme.warning)
+            };
+            put_right(
+                buf,
+                sidebar.x,
+                row_y,
+                sidebar.width,
+                dot,
+                style(&theme, color, row_bg),
+            );
+        }
+        app.hits.soulseek_entry = Some(hit);
     }
     // Status at the bottom of the sidebar.
     if sidebar.height >= 4 {
@@ -4343,7 +4454,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("/", "Focus search (live filter)"),
             (
                 "F6",
-                "Search Soulseek via local slskd; Enter searches, Ctrl+T album tab, Ctrl+D track/album, Ctrl+A album, Ctrl+F FLAC filter, Ctrl+S sort",
+                "Soulseek search via local slskd — also the sidebar/tab entry, rebindable as `soulseek` in config; Enter searches, Ctrl+T album tab, Ctrl+D track/album, Ctrl+A album, Ctrl+F FLAC filter, Ctrl+S sort",
             ),
             ("F7", CATALOG_KEYS_HINT),
             (
@@ -4426,6 +4537,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("Drag volume bar", "Set the volume level"),
             ("Scroll wheel", "Move through lists and help"),
             ("Click search box", "Focus the search field"),
+            ("Click Soulseek entry", "Open Soulseek search or sign-in"),
         ],
     ),
     (
@@ -6318,6 +6430,109 @@ mod tests {
             assert!(frame.contains("Settings"));
             assert!(app.hits.volume_bar.is_some());
         }
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn sidebar_soulseek_entry_is_visible_and_clickable() {
+        let (mut app, base) = test_app("soulseek-sidebar-entry");
+        let frame = render(&mut app, 110, 30);
+        assert!(frame.contains("Soulseek"));
+        let entry = app.hits.soulseek_entry.expect("sidebar entry hit area");
+        // The row sits below Settings and above the bottom status row.
+        assert!(entry.width >= 2);
+        if crate::soulseek::external_selected(&app.paths.config_dir) {
+            click(&mut app, entry.x + 1, entry.y);
+            assert!(matches!(app.modal, Some(Modal::Soulseek { .. })));
+        } else {
+            click(&mut app, entry.x + 1, entry.y);
+            assert!(matches!(app.modal, Some(Modal::SoulseekLogin { .. })));
+        }
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn narrow_screens_get_a_soulseek_tab_that_adapts_its_labels() {
+        let (mut app, base) = test_app("soulseek-narrow-tab");
+        // 71 columns: mini layout with the tab strip; the numbered prefixes
+        // still fit alongside the Soulseek entry.
+        let frame = render(&mut app, 71, 20);
+        let row: String = frame.lines().nth(1).unwrap().chars().take(71).collect();
+        assert!(
+            row.contains("1 Tracks"),
+            "numbered tabs at 71 columns: {row}"
+        );
+        assert!(
+            row.contains("Soulseek"),
+            "soulseek tab at 71 columns: {row}"
+        );
+        // 56 columns: the numbers drop so all six entries stay on screen.
+        let frame = render(&mut app, 56, 14);
+        let row: String = frame.lines().nth(1).unwrap().chars().take(56).collect();
+        for title in [
+            "Tracks", "Albums", "Artists", "Queue", "Settings", "Soulseek",
+        ] {
+            assert!(row.contains(title), "missing {title} at 56 columns: {row}");
+        }
+        assert!(!row.contains("1 Tracks"), "numbers must drop at 56: {row}");
+        let entry = app.hits.soulseek_entry.expect("tab entry hit area");
+        assert!(entry.right() <= 56);
+        if crate::soulseek::external_selected(&app.paths.config_dir) {
+            click(&mut app, entry.x + 1, entry.y);
+            assert!(matches!(app.modal, Some(Modal::Soulseek { .. })));
+        } else {
+            click(&mut app, entry.x + 1, entry.y);
+            assert!(matches!(app.modal, Some(Modal::SoulseekLogin { .. })));
+        }
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn sidebar_dot_tracks_the_bundled_companion_liveness() {
+        use crate::soulseek::managed;
+        let (mut app, base) = test_app("soulseek-dot");
+        let runtime = base.join("slskd-runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let entry_row = |app: &App, frame: &str| -> String {
+            let entry = app.hits.soulseek_entry.expect("sidebar entry");
+            frame
+                .lines()
+                .nth(entry.y as usize)
+                .unwrap()
+                .chars()
+                .take(110)
+                .collect()
+        };
+        // Live companion: filled dot on the Soulseek row.
+        let child = managed::spawn_shell(managed::live_script());
+        app.soulseek_session = Some(std::sync::Arc::new(managed::test_session(
+            child,
+            &runtime,
+            base.join("downloads"),
+        )));
+        let frame = render(&mut app, 110, 30);
+        let row = entry_row(&app, &frame);
+        assert!(row.contains("Soulseek"), "soulseek row: {row}");
+        assert!(
+            row.contains('●'),
+            "live companion shows a filled dot: {row}"
+        );
+        app.soulseek_session = None;
+        // Dead companion: hollow dot instead.
+        std::fs::create_dir_all(&runtime).unwrap();
+        let mut child = managed::spawn_shell("exit 0");
+        managed::wait_until_exited(&mut child);
+        app.soulseek_session = Some(std::sync::Arc::new(managed::test_session(
+            child,
+            &runtime,
+            base.join("downloads"),
+        )));
+        let frame = render(&mut app, 110, 30);
+        let row = entry_row(&app, &frame);
+        assert!(
+            row.contains('○'),
+            "dead companion shows a hollow dot: {row}"
+        );
         finish(&mut app, base);
     }
 
