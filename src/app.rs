@@ -495,10 +495,16 @@ fn append_error_log(config_dir: &std::path::Path, message: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    let path = config_dir.join("volna-error.log");
+    // A fresh profile may not have the config folder yet; the diagnostics
+    // must not depend on the first state save having run.
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(config_dir.join("volna-error.log"))
+        .open(&path)
     {
         let _ = writeln!(file, "{secs} {message}");
     }
