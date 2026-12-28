@@ -55,8 +55,10 @@ Soulseek and download — no separate slskd install, no API key entry.
 Yandex token extraction and native Yandex downloads are not part of
 this edition; catalogue search, local import and playback stay.
 
-Volna needs `mpv` in PATH for playback. Lyrics/cover lookups use `curl`,
-and the real audio visualizer uses PulseAudio/PipeWire `parec`.
+Playback uses the mpv shipped next to Volna, falling back to `mpv` from
+PATH. Lyrics/cover lookups use `curl`, and the audio visualizer captures
+system audio: `parec` on Linux, WASAPI loopback on Windows, CoreAudio
+process tap on macOS.
 ";
 
 #[cfg(not(feature = "soulseek-edition"))]
@@ -95,8 +97,10 @@ KEYS:
     f Focus Mode · v visualizer · V album layout · o/O sort
     M mini mode · [ / ] toggle sidebar / Now Playing panel
 
-Volna needs `mpv` in PATH for playback. Lyrics/cover lookups use `curl`,
-and the real audio visualizer uses PulseAudio/PipeWire `parec`.
+Playback uses the mpv shipped next to Volna, falling back to `mpv` from
+PATH. Lyrics/cover lookups use `curl`, and the audio visualizer captures
+system audio: `parec` on Linux, WASAPI loopback on Windows, CoreAudio
+process tap on macOS.
 ";
 
 struct Cli {

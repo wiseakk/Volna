@@ -4423,6 +4423,22 @@ fn draw_bottom(buf: &mut Buffer, layout: &Layout, app: &mut App) {
 
 // -------------------------------------------------------------------- modal
 
+// The visualizer help lines name the platform audio-capture backend;
+// Linux stays the reference wording, Windows/macOS describe their own
+// front-ends (see src/visualizer*.rs).
+#[cfg(target_os = "linux")]
+const VISUALIZER_CAPTURE: &str =
+    "PulseAudio/PipeWire monitor capture via parec; playback stays in mpv";
+#[cfg(target_os = "windows")]
+const VISUALIZER_CAPTURE: &str =
+    "WASAPI loopback capture of the playback device; audio stays in mpv";
+#[cfg(target_os = "macos")]
+const VISUALIZER_CAPTURE: &str =
+    "CoreAudio process-tap capture of the playback device; audio stays in mpv";
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+const VISUALIZER_CAPTURE: &str =
+    "PulseAudio/PipeWire monitor capture via parec; playback stays in mpv";
+
 pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
     (
         "Playback",
@@ -4510,7 +4526,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "Visualizer",
-                "Full-width strip above the player; real spectrum from the audio monitor (parec + built-in FFT)",
+                "Full-width strip above the player; real spectrum from system audio capture (built-in FFT)",
             ),
             (
                 "Visualizer modes",
@@ -4637,10 +4653,7 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "Lyrics",
                 "Local .lrc/.txt, embedded tags, cache, then LRCLIB (plain or synced)",
             ),
-            (
-                "Visualizer",
-                "PulseAudio/PipeWire monitor capture via parec; playback stays in mpv",
-            ),
+            ("Visualizer", VISUALIZER_CAPTURE),
             (
                 "Future services",
                 "Sources are pluggable behind MediaResolver; streaming is not implemented",

@@ -1198,6 +1198,7 @@ mod tests {
     }
 
     /// Builds a raw WAVEFORMATEX/WAVEFORMATEXTENSIBLE byte blob for tests.
+    #[allow(clippy::too_many_arguments)] // test fixture mirrors the C layout field by field
     fn wfx_bytes(
         tag: u16,
         channels: u16,
@@ -1449,7 +1450,7 @@ mod tests {
         let mono_in: Vec<f32> = (0..4096)
             .map(|i| {
                 let phase = 2.0 * PI * 1000.0 * i as f32 / SAMPLE_RATE as f32;
-                (phase.sin() * 0.7 * ((i / 512) % 2) as f32) as f32
+                phase.sin() * 0.7 * ((i / 512) % 2) as f32
             })
             .collect();
         // Equivalent stereo s16 stream: both channels carry the same sample.

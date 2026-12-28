@@ -1,0 +1,12 @@
+# Bundled WezTerm configuration for Volna on Windows.
+#
+# Deliberately minimal: Volna draws its own interface and only needs a
+# terminal that passes the Kitty graphics protocol through, so real cover
+# art works exactly like on the Linux reference build.
+
+# Cover art is drawn with the Kitty graphics protocol.
+enable_kitty_graphics = true
+
+# A comfortable first window; Volna adapts to any resize afterwards.
+initial_cols = 120
+initial_rows = 36

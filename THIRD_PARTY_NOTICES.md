@@ -2,7 +2,7 @@
 
 This inventory accompanies the Volna Linux x86-64 build. It covers the locked Cargo build graph for `x86_64-unknown-linux-gnu` (`cargo tree -e normal,build` with the release defaults), including build-only dependencies and procedural macros. It does not claim that every listed package is linked into the executable.
 
-The application remains under its own rights; no license for Volna itself is granted by this file. mpv, the terminal, Python/Gio, curl and PulseAudio/PipeWire command-line tools are separately installed runtime programs and are not included in the release archive.
+The application remains under its own rights; no license for Volna itself is granted by this file. In the Linux archive mpv, the terminal, Python/Gio, curl and PulseAudio/PipeWire command-line tools are separately installed runtime programs and are not included. The Windows and macOS parity archives additionally bundle runtime programs; see [Bundled programs](#bundled-programs-windows--macos-parity-archives) below. Platform-specific Rust crates (for example the `windows` crate on Windows builds) are covered by the same permissive terms as the rest of the graph and are not listed per-platform in the table above.
 
 [Standard library notices](third_party_licenses/rust-standard-library/COPYRIGHT-library.html) and [accompanying license texts](third_party_licenses/rust-standard-library/) are from the Linux Rust 1.100.1 distribution used for this binary.
 
@@ -120,6 +120,24 @@ Original notices were copied byte-for-byte from cached crate distributions. For 
 | [zmij](https://crates.io/crates/zmij/1.0.23) | 1.0.23 | MIT | [LICENSE-MIT](third_party_licenses/23f18e03dc49-LICENSE-MIT) |
 | [zune-core](https://crates.io/crates/zune-core/0.5.5) | 0.5.5 | MIT OR Apache-2.0 OR Zlib | [LICENSE-APACHE](third_party_licenses/c71d239df917-LICENSE-APACHE) · [LICENSE-MIT](third_party_licenses/d30047bca3b5-LICENSE-MIT) · [LICENSE-ZLIB](third_party_licenses/d201d14804d3-LICENSE-ZLIB) |
 | [zune-jpeg](https://crates.io/crates/zune-jpeg/0.5.17) | 0.5.17 | MIT OR Apache-2.0 OR Zlib | [LICENSE-APACHE](third_party_licenses/c71d239df917-LICENSE-APACHE) · [LICENSE-MIT](third_party_licenses/d30047bca3b5-LICENSE-MIT) · [LICENSE-ZLIB](third_party_licenses/d201d14804d3-LICENSE-ZLIB) |
+
+## Bundled programs (Windows / macOS parity archives)
+
+The parity trial archives ship these unmodified third-party programs next
+to Volna; each keeps its upstream license:
+
+| Program | Version | License | Source |
+| --- | --- | --- | --- |
+| [mpv](https://github.com/mpv-player/mpv) | Windows: 20261108 git build · macOS: 0.42.0 | GPL-2.0-or-later | Windows binary from the [mpv-player-windows](https://sourceforge.net/projects/mpv-player-windows/) project; the macOS binary is built from the v0.42.0 tag in CI |
+| [WezTerm](https://github.com/wezterm/wezterm) | 20240203-110809-5046fc22 | MIT | Official Windows release archive |
+| [kitty](https://github.com/kovidgoyal/kitty) | 0.51.1 | GPL-3.0-or-later | Official macOS release DMG |
+| [slskd](https://github.com/slskd/slskd) | 0.26.2 | AGPL-3.0 | Official release ZIP; see [SLSKD-NOTICE.md](SLSKD-NOTICE.md) |
+
+The macOS mpv binary statically links [FFmpeg](https://ffmpeg.org) 8.1.4
+(LGPL-2.1-or-later upstream; the CI build enables GPL components, so the
+combined binary is distributed under the GPL) — see
+https://ffmpeg.org/legal.html. Checksums of the pinned upstream downloads
+are recorded in `.github/workflows/parity.yml`.
 
 ## Optional Linux Soulseek companion
 

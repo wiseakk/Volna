@@ -137,8 +137,10 @@ impl MonoRing {
 
     /// Producer side: appends as many samples as fit and drops the rest when
     /// the ring is full. Allocation-free and lock-free; a full ring means the
-    /// worker fell arbitrarily far behind, and for a spectrum display the
-    /// freshest samples matter more than the backlog.
+    /// consumer stalled for longer than the ring holds (~1.4 s at 48 kHz),
+    /// i.e. severe thread starvation. Keeping the earlier samples preserves
+    /// the pipeline's continuous timeline; the display catches up within a
+    /// second either way.
     fn push(&self, samples: &[f32]) {
         let write = self.write.load(Ordering::Relaxed);
         let read = self.read.load(Ordering::Acquire);
@@ -1081,7 +1083,7 @@ mod tests {
     fn ring_drops_the_newest_when_full() {
         let ring = MonoRing::new();
         // Fill past capacity: only the first RING_CAP samples survive.
-        let input: Vec<f32> = (0..(RING_CAP + 500) as f32).map(|i| i as f32).collect();
+        let input: Vec<f32> = (0..RING_CAP + 500).map(|i| i as f32).collect();
         ring.push(&input);
         let mut out = Vec::new();
         ring.drain(&mut out, usize::MAX);

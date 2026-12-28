@@ -1,0 +1,275 @@
+# Trial parity builds: one self-contained archive per platform, launched by a
+# single double-click entry point (volna-launch.exe on Windows, Volna.app on
+# macOS, install.sh on Linux). Triggered manually only; the tagged release
+# pipeline in release.yml stays untouched.
+#
+# Every downloaded third-party binary is digest-pinned. The macOS mpv is
+# built from source against a statically built FFmpeg so the archive carries
+# no dylib dependencies beyond the system frameworks.
+
+name: Parity trial builds
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+            archive: tar.gz
+          - os: windows-latest
+            platform: windows-x86_64
+            archive: zip
+            mpv_zip: mpv-x86_64-20261108-git-55d3feb45c.7z
+            mpv_url: https://downloads.sourceforge.net/project/mpv-player-windows/64bit/mpv-x86_64-20261108-git-55d3feb45c.7z
+            mpv_sha256: 465faaafbf90527421ccc304870f02e59f3f47d3361a6f526ef95f40f8f2c2459
+            wezterm_zip: WezTerm-windows-20240203-110809-5046fc22.zip
+            wezterm_sha256: 57e5d03b585303d81e8b8e96d1230362852eb39aca92b3b29c7a42cfb82f9ac4
+            slskd_zip: slskd-0.26.2-win-x64.zip
+            slskd_sha256: ffe186ecbedce15bf19b6a690c6213c669f34acc793ef53aa92390a5cd9c48f0
+          - os: macos-15-intel
+            platform: macos-x86_64
+            archive: tar.gz
+            slskd_zip: slskd-0.26.2-osx-x64.zip
+            slskd_sha256: 1df5c0cbe3b44dd6fae78f2461b5dd3353930a3c5b4128a8309d63b6bd435d95
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          ver="$(awk '/^\[package\]/{p=1} p && /^version/{print; exit}' Cargo.toml | cut -d'"' -f2)"
+          echo "stage=Volna-$ver-parity-${{ matrix.platform }}" >> "$GITHUB_OUTPUT"
+      - name: Build Volna
+        run: cargo build --release --locked
+
+      # ---------------- Linux ----------------
+      - name: Stage archive (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="${{ steps.version.outputs.stage }}"
+          mkdir -p "$stage/docs"
+          cp target/release/volna "$stage/volna"
+          cp README.md THIRD_PARTY_NOTICES.md README-PARITY-RU.txt "$stage/"
+          cp docs/volna-mark.svg "$stage/volna.svg"
+          cp docs/index.html docs/volna-mark.svg docs/volna-library.png \
+            docs/volna-focus.png docs/volna-crate-mix.png "$stage/docs/"
+          cp -r third_party_licenses "$stage/"
+          cp packaging/extract-yandex-token.sh packaging/install-soulseek-helper.sh \
+            packaging/install.sh "$stage/"
+          chmod +x "$stage/extract-yandex-token.sh" "$stage/install-soulseek-helper.sh" \
+            "$stage/install.sh"
+          ( cd "$stage" && sha256sum volna install.sh extract-yandex-token.sh \
+            install-soulseek-helper.sh README.md README-PARITY-RU.txt \
+            THIRD_PARTY_NOTICES.md > SHA256SUMS.txt )
+          tar -czf "$stage.tar.gz" "$stage"
+          sha256sum "$stage.tar.gz" > "$stage.tar.gz.sha256"
+
+      # ---------------- Windows ----------------
+      - name: Download and verify pinned binaries
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-Verified($url, $out, $sha) {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $out `
+              -MaximumRetryCount 3 -RetryIntervalSec 5
+            $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $sha) { throw "$out digest mismatch: $hash" }
+          }
+          Get-Verified '${{ matrix.mpv_url }}' mpv.7z '${{ matrix.mpv_sha256 }}'
+          Get-Verified 'https://github.com/wezterm/wezterm/releases/download/20240203-110809-5046fc22/${{ matrix.wezterm_zip }}' `
+            wezterm.zip '${{ matrix.wezterm_sha256 }}'
+          Get-Verified 'https://github.com/slskd/slskd/releases/download/0.26.2/${{ matrix.slskd_zip }}' `
+            slskd.zip '${{ matrix.slskd_sha256 }}'
+          7z x mpv.7z -ompv-unpacked -y | Out-Null
+          Expand-Archive wezterm.zip -DestinationPath wezterm-unpacked
+          Expand-Archive slskd.zip -DestinationPath slskd-unpacked
+      - name: Compile the launcher
+        if: matrix.archive == 'zip'
+        run: rustc --edition 2024 -O packaging/windows/volna-launch.rs -o volna-launch.exe
+      - name: Smoke the binaries
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & target/release/volna.exe --version
+          & mpv-unpacked/mpv.exe --version | Select-Object -First 1
+          if (-not (Test-Path volna-launch.exe)) { throw 'volna-launch.exe was not compiled' }
+          Write-Host 'Windows binary smoke: PASS'
+      - name: Stage archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = '${{ steps.version.outputs.stage }}'
+          New-Item -ItemType Directory "$stage", "$stage/docs", "$stage/wezterm", `
+            "$stage/mpv", "$stage/volna-slskd" | Out-Null
+          Copy-Item target/release/volna.exe "$stage/volna.exe"
+          Copy-Item volna-launch.exe "$stage/volna-launch.exe"
+          Copy-Item packaging/windows/wezterm.toml "$stage/wezterm.toml"
+          # WezTerm keeps its mesa/ subfolder: the renderer loads the
+          # software GL driver by relative path. The release archive
+          # carries a top-level version folder.
+          $wt = 'wezterm-unpacked/WezTerm-windows-20240203-110809-5046fc22'
+          Copy-Item "$wt/wezterm-gui.exe", "$wt/wezterm.exe", "$wt/conpty.dll", `
+            "$wt/libEGL.dll", "$wt/libGLESv2.dll", "$wt/OpenConsole.exe", `
+            "$wt/strip-ansi-escapes.exe" "$stage/wezterm/"
+          New-Item -ItemType Directory "$stage/wezterm/mesa" | Out-Null
+          Copy-Item "$wt/mesa/opengl32.dll" "$stage/wezterm/mesa/"
+          # Volna spawns mpv/mpv.exe with --no-video --no-config, so the
+          # package's fonts.conf and installer helpers are not needed.
+          Copy-Item mpv-unpacked/mpv.exe, mpv-unpacked/d3dcompiler_43.dll "$stage/mpv/"
+          Copy-Item slskd-unpacked/* "$stage/volna-slskd/" -Recurse
+          Copy-Item README.md, THIRD_PARTY_NOTICES.md, SLSKD-NOTICE.md, `
+            README-PARITY-RU.txt $stage
+          Copy-Item docs/volna-mark.svg "$stage/volna.svg"
+          Copy-Item docs/index.html, docs/volna-mark.svg, docs/volna-library.png, `
+            docs/volna-focus.png, docs/volna-crate-mix.png "$stage/docs/"
+          Copy-Item -Recurse third_party_licenses "$stage/"
+          Push-Location $stage
+          try {
+            $lines = foreach ($f in 'volna.exe', 'volna-launch.exe', `
+              'wezterm/wezterm-gui.exe', 'wezterm/wezterm.exe', 'mpv/mpv.exe', `
+              'volna-slskd/slskd.exe', 'README.md', 'README-PARITY-RU.txt', `
+              'SLSKD-NOTICE.md', 'THIRD_PARTY_NOTICES.md') {
+              $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+              "$h  $f"
+            }
+            $lines | Set-Content SHA256SUMS.txt
+          } finally { Pop-Location }
+          Compress-Archive -Path $stage -DestinationPath "$stage.zip"
+          $hash = (Get-FileHash "$stage.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $stage.zip" | Set-Content -NoNewline "$stage.zip.sha256"
+
+      # ---------------- macOS ----------------
+      - name: Install build tools (macOS)
+        if: matrix.os == 'macos-15-intel'
+        run: brew install nasm meson ninja pkg-config
+      - name: Cache static ffmpeg
+        if: matrix.os == 'macos-15-intel'
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ffmpeg-prefix
+          key: ffmpeg-8.1.4-static-x86_64-mac11-v1
+          restore-keys: ffmpeg-8.1.4-static-
+      - name: Download and build static ffmpeg (macOS)
+        if: matrix.os == 'macos-15-intel' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -sSL -o ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+          echo '8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac  ffmpeg.tar.xz' | shasum -a 256 -c
+          tar xJf ffmpeg.tar.xz
+          cd ffmpeg-8.1.4
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          ./configure --prefix="$PWD/../ffmpeg-prefix" \
+            --disable-shared --enable-static --enable-gpl --enable-version3 \
+            --disable-doc --pkg-config-flags=--static \
+            --extra-cflags="-mmacosx-version-min=11.0" \
+            --extra-ldflags="-mmacosx-version-min=11.0" \
+            --arch=x86_64
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+      - name: Download and build mpv (macOS)
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          set -euo pipefail
+          curl -sSL -o mpv.tar.gz https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
+          echo 'bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd  mpv.tar.gz' | shasum -a 256 -c
+          tar xzf mpv.tar.gz
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          export PKG_CONFIG_PATH="$PWD/ffmpeg-prefix/lib/pkgconfig"
+          # Volna drives mpv with --no-video --load-scripts=no, so neither
+          # Lua nor a JavaScript engine is needed; keeping them out keeps
+          # the binary free of non-system dylibs.
+          meson setup mpv-build --buildtype=release --prefix="$PWD/mpv-prefix" \
+            --libdir=lib -Dlua=disabled -Djavascript=disabled
+          ninja -C mpv-build
+          cp mpv-build/mpv mpv-bin
+      - name: Download pinned macOS binaries
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          set -euo pipefail
+          curl -sSL -o slskd.zip \
+            "https://github.com/slskd/slskd/releases/download/0.26.2/${{ matrix.slskd_zip }}"
+          echo '${{ matrix.slskd_sha256 }}  slskd.zip' | shasum -a 256 -c
+          unzip -q slskd.zip -d slskd-unpacked
+          curl -sSL -o kitty.dmg \
+            https://github.com/kovidgoyal/kitty/releases/download/v0.51.1/kitty-0.51.1.dmg
+          echo '7a1c492103d7e5ff825351bdda1833bdf6f95d33da9e1ae22e52f61cc5ec013e  kitty.dmg' | shasum -a 256 -c
+          mkdir -p kitty-mount
+          hdiutil attach kitty.dmg -mountpoint "$PWD/kitty-mount" -nobrowse -quiet
+          mkdir -p kitty-unpacked
+          cp -R kitty-mount/kitty.app kitty-unpacked/
+          hdiutil detach "$PWD/kitty-mount" -quiet
+      - name: Assemble the macOS bundle
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          set -euo pipefail
+          stage="${{ steps.version.outputs.stage }}"
+          mkdir -p "$stage/docs" "$stage/volna-slskd"
+          cp target/release/volna "$stage/volna"
+          cp mpv-bin "$stage/mpv"
+          cp -R kitty-unpacked/kitty.app "$stage/kitty.app"
+          cp -r slskd-unpacked/. "$stage/volna-slskd/"
+          chmod +x "$stage/volna" "$stage/mpv" "$stage/volna-slskd/slskd" \
+            "$stage/kitty.app/Contents/MacOS/kitty"
+          # Volna captures system audio through a CoreAudio process tap.
+          # kitty is the TCC-responsible process for its children, so the
+          # usage description must live in kitty's Info.plist (the
+          # microphone description is already there upstream).
+          plist="$stage/kitty.app/Contents/Info.plist"
+          desc="Volna would like to capture system audio for its visualizer."
+          /usr/libexec/PlistBuddy -c "Add :NSAudioCaptureUsageDescription string $desc" "$plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Set :NSAudioCaptureUsageDescription $desc" "$plist"
+          # Launcher app bundle: double-click entry point of the archive.
+          osacompile -o "$stage/Volna.app" packaging/macos/volna-launcher.applescript
+          mkdir -p "$stage/Volna.app/Contents/Resources"
+          iconutil -c icns packaging/icons -o "$stage/Volna.app/Contents/Resources/Volna.icns"
+          info="$stage/Volna.app/Contents/Info.plist"
+          for kv in "CFBundleName:Volna" "CFBundleIconFile:Volna"; do
+            key="${kv%%:*"}; val="${kv#*:}"
+            /usr/libexec/PlistBuddy -c "Delete :$key" "$info" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :$key string $val" "$info"
+          done
+          # Ad-hoc signatures keep the patched bundles internally consistent.
+          codesign --force --deep --sign - "$stage/kitty.app"
+          codesign --force --deep --sign - "$stage/Volna.app"
+          codesign --force --sign - "$stage/volna"
+          codesign --force --sign - "$stage/mpv"
+          # Docs.
+          cp README.md THIRD_PARTY_NOTICES.md SLSKD-NOTICE.md README-PARITY-RU.txt "$stage/"
+          cp docs/volna-mark.svg "$stage/volna.svg"
+          cp docs/index.html docs/volna-mark.svg docs/volna-library.png \
+            docs/volna-focus.png docs/volna-crate-mix.png "$stage/docs/"
+          cp -r third_party_licenses "$stage/"
+          ( cd "$stage" && shasum -a 256 volna mpv volna-slskd/slskd \
+            kitty.app/Contents/MacOS/kitty README.md README-PARITY-RU.txt \
+            SLSKD-NOTICE.md THIRD_PARTY_NOTICES.md > SHA256SUMS.txt )
+          tar -czf "$stage.tar.gz" "$stage"
+          shasum -a 256 "$stage.tar.gz" > "$stage.tar.gz.sha256"
+      - name: Smoke the binaries (macOS)
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          set -euo pipefail
+          "$PWD/${{ steps.version.outputs.stage }}/volna" --version
+          "$PWD/${{ steps.version.outputs.stage }}/mpv" --version | head -1
+          echo 'macOS binary smoke: PASS'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Volna-parity-${{ matrix.platform }}
+          path: |
+            Volna-*.${{ matrix.archive }}
+            Volna-*.${{ matrix.archive }}.sha256

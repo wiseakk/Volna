@@ -13,7 +13,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 #[cfg(unix)]
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -669,16 +670,34 @@ fn unreachable_dir(path: &Path) -> bool {
     !path.parent().is_some_and(|p| p.is_dir())
 }
 
+/// Release archives ship an mpv binary next to the Volna executable
+/// (Windows: `mpv/mpv.exe`, Unix: `mpv`). Prefer it over whatever happens
+/// to sit on PATH so a double-clicked launcher works without any
+/// environment setup; fall back to PATH for source builds and for the
+/// Linux archive, which relies on a system mpv.
+fn bundled_mpv() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    #[cfg(windows)]
+    let path = dir.join("mpv").join("mpv.exe");
+    #[cfg(not(windows))]
+    let path = dir.join("mpv");
+    path.is_file().then_some(path)
+}
+
+fn mpv_program() -> PathBuf {
+    bundled_mpv().unwrap_or_else(|| PathBuf::from("mpv"))
+}
+
 #[cfg(unix)]
 fn spawn_mpv(socket: &Path, volume: f64, muted: bool) -> std::io::Result<Child> {
-    let cmd = Command::new("mpv");
+    let cmd = Command::new(mpv_program());
     let ipc = format!("--input-ipc-server={}", socket.to_string_lossy());
     spawn_mpv_inner(cmd, ipc, volume, muted)
 }
 
 #[cfg(windows)]
 fn spawn_mpv(pipe: &str, volume: f64, muted: bool) -> std::io::Result<Child> {
-    let cmd = Command::new("mpv");
+    let cmd = Command::new(mpv_program());
     let ipc = format!("--input-ipc-server={pipe}");
     spawn_mpv_inner(cmd, ipc, volume, muted)
 }
@@ -765,7 +784,9 @@ fn worker_main(
         Err(err) => {
             on_event(PlayerEvent::Error(
                 if err.kind() == std::io::ErrorKind::NotFound {
-                    "mpv is not installed. Install mpv to enable playback.".into()
+                    "mpv was not found. The full Volna archive ships mpv next \
+                     to the player; otherwise install mpv and try again."
+                        .into()
                 } else {
                     format!("Could not start mpv: {err}")
                 },
