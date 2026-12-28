@@ -10,6 +10,14 @@
 name: Parity trial builds
 
 on:
+  # GitHub only indexes a workflow for workflow_dispatch once some event has
+  # processed the file; a dispatch-only workflow on a non-default branch is
+  # never registered (404 on the dispatch API). The paths-filtered push
+  # trigger fires only when this file itself changes, and the job gate below
+  # turns those runs into skips so real builds stay manual.
+  push:
+    branches: [parity/windows-macos]
+    paths: [.github/workflows/parity.yml]
   workflow_dispatch:
 
 permissions:
@@ -17,6 +25,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
