@@ -178,10 +178,23 @@ jobs:
       - name: Install build tools (macOS)
         if: matrix.os == 'macos-15-intel'
         env:
-          # brew's implicit auto-update once hung the runner for ~50 min;
-          # the image's bottles are fresh enough for a trial build.
+          # brew's implicit auto-update once hung the runner for ~50 min.
           HOMEBREW_NO_AUTO_UPDATE: 1
-        run: brew install nasm meson ninja pkg-config
+        run: |
+          set -euo pipefail
+          # The macos-15-intel image already ships Ninja 1.13.2, pkg-config
+          # (pkgconf 3.0.6) and Python 3.14.7, so nasm is the only tool the
+          # image genuinely lacks. Homebrew has dropped Intel macOS bottles,
+          # so `brew install meson` source-built python@3.15 for ~40 min and
+          # then died with "The `brew link` step did not complete successfully"
+          # (exit 1): python@3.15 cannot link over the image's pre-installed
+          # Python symlinks. Meson is pure Python on PyPI, so pin it into an
+          # isolated venv; the mpv step calls .meson-venv/bin/meson by path
+          # and nothing here touches the runner's global PATH.
+          brew install nasm
+          python3 -m venv .meson-venv
+          .meson-venv/bin/python -m pip install --disable-pip-version-check "meson==1.13.1"
+          .meson-venv/bin/meson --version
       - name: Cache static ffmpeg
         if: matrix.os == 'macos-15-intel'
         id: ffmpeg-cache
@@ -232,11 +245,13 @@ jobs:
           # Volna drives mpv with --no-video --load-scripts=no, so neither
           # Lua nor a JavaScript engine is needed; keeping them out keeps
           # the binary free of non-system dylibs.
-          # tar xzf unpacks the sources into mpv-0.42.0/ next to the
-          # workspace root, so meson needs the source dir named explicitly;
-          # without it meson looks for meson.build in the Volna root and
-          # fails with "Neither directory ... contain a build file".
-          meson setup mpv-build mpv-0.42.0 --buildtype=release --prefix="$PWD/mpv-prefix" \
+          # Meson comes from the pinned venv created by "Install build
+          # tools (macOS)" (brew's meson drags in python@3.15 and fails to
+          # link on this image); the tarball unpacks into mpv-0.42.0/, so
+          # the source dir must be named explicitly or meson looks for
+          # meson.build in the Volna root and fails with "Neither directory
+          # ... contain a build file".
+          .meson-venv/bin/meson setup mpv-build mpv-0.42.0 --buildtype=release --prefix="$PWD/mpv-prefix" \
             --libdir=lib -Dlua=disabled -Djavascript=disabled
           ninja -C mpv-build
           cp mpv-build/mpv mpv-bin
