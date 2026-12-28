@@ -250,7 +250,11 @@ jobs:
             echo "::error::$out digest mismatch after 4 attempts"
             return 1
           }
-          MESON=.meson-venv/bin/meson
+          # Absolute path: the venv lives in the workspace root, but this
+          # step cd's into libplacebo-src and each unpacked tarball before
+          # invoking meson, so a relative .meson-venv/bin/meson would not
+          # resolve from there.
+          MESON="$PWD/.meson-venv/bin/meson"
           LP="$PWD/lp-prefix"
           DEP="$PWD/dep-prefix"
           export MACOSX_DEPLOYMENT_TARGET=11.0
