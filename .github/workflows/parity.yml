@@ -469,7 +469,7 @@ jobs:
           iconutil -c icns "$iconset" -o "$stage/Volna.app/Contents/Resources/Volna.icns"
           info="$stage/Volna.app/Contents/Info.plist"
           for kv in "CFBundleName:Volna" "CFBundleIconFile:Volna"; do
-            key="${kv%%:*"}; val="${kv#*:}"
+            key="${kv%%:*}"; val="${kv#*:}"
             /usr/libexec/PlistBuddy -c "Delete :$key" "$info" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :$key string $val" "$info"
           done
