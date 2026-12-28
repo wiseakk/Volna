@@ -133,6 +133,18 @@ pub fn fetch(query: &str) -> Result<Page, &'static str> {
     }
 }
 
+/// Maps a curl exit code to a precise catalogue failure cause. The codes are
+/// curl's own and stable; the ones below cover the failures users hit most so
+/// the message line can name timeout, DNS and connect problems separately.
+fn network_error(code: Option<i32>) -> &'static str {
+    match code {
+        Some(6) => "Yandex hostname could not be resolved (DNS)",
+        Some(7) => "Could not connect to Yandex",
+        Some(28) => "Yandex request timed out",
+        _ => "Yandex network error",
+    }
+}
+
 fn request(path: &str) -> Result<Option<Page>, &'static str> {
     const LIMIT: u64 = 32 * 1024 * 1024;
     let mut child = Command::new("curl")
@@ -169,8 +181,14 @@ fn request(path: &str) -> Result<Option<Page>, &'static str> {
     if status.code() == Some(63) || body.len() as u64 > LIMIT + 4 {
         return Err("Catalogue response exceeds 32 MiB");
     }
-    if read.is_err() || !status.success() {
-        return Err("Yandex network error or timeout");
+    if read.is_err() {
+        return Err("Could not read the catalogue response");
+    }
+    if !status.success() {
+        // curl exits with distinct, stable codes; map them so a timeout, a DNS
+        // failure and a refused connection read differently instead of all
+        // collapsing into one generic message.
+        return Err(network_error(status.code()));
     }
     let split = body
         .iter()
@@ -340,6 +358,17 @@ impl Page {
             self.rows.len(),
             self.rows.len() - hits - missing
         )
+    }
+
+    /// Status line for the catalogue browser: a clear message when Yandex
+    /// returned nothing, otherwise the local-match summary. Keeping this here
+    /// means the search result and the post-scan resync read the same way.
+    pub fn status_message(&self) -> String {
+        if self.rows.is_empty() {
+            "No matching tracks on Yandex Music".to_string()
+        } else {
+            self.summary()
+        }
     }
 
     pub fn export(&self, dir: &Path) -> Result<String, &'static str> {
@@ -554,5 +583,30 @@ mod tests {
         let page =
             parse(br#"{"result":{"title":"Album","volumes":[[{"id":11}],[{"id":12}]]}}"#).unwrap();
         assert_eq!(page.rows[1].album, "Album");
+    }
+    #[test]
+    fn network_failures_map_to_distinct_causes() {
+        // curl's own exit codes, so the catalogue line can name the real cause
+        // instead of one generic "network error or timeout".
+        assert_eq!(
+            network_error(Some(6)),
+            "Yandex hostname could not be resolved (DNS)"
+        );
+        assert_eq!(network_error(Some(7)), "Could not connect to Yandex");
+        assert_eq!(network_error(Some(28)), "Yandex request timed out");
+        assert_eq!(network_error(Some(1)), "Yandex network error");
+        assert_eq!(network_error(None), "Yandex network error");
+    }
+    #[test]
+    fn empty_catalogue_reads_as_no_matches_not_a_summary() {
+        let empty = Page {
+            label: String::new(),
+            rows: vec![],
+        };
+        assert_eq!(empty.status_message(), "No matching tracks on Yandex Music");
+        let page = parse(br#"{"result":{"tracks":{"results":[{"id":"1","title":"T"}]}}}"#).unwrap();
+        let message = page.status_message();
+        assert!(message.contains("tracks"), "unexpected summary: {message}");
+        assert!(!message.contains("No matching"));
     }
 }

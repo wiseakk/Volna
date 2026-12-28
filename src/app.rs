@@ -1180,7 +1180,7 @@ impl App {
                 match result {
                     Ok(mut page) => {
                         page.reconcile(&self.library.tracks);
-                        browser.message = page.summary();
+                        browser.message = page.status_message();
                         browser.page = Some(std::sync::Arc::new(page));
                     }
                     Err(message) => browser.message = message.into(),
@@ -4333,7 +4333,7 @@ impl App {
                 {
                     let page = std::sync::Arc::make_mut(page);
                     page.reconcile(&self.library.tracks);
-                    browser.message = page.summary();
+                    browser.message = page.status_message();
                 }
                 self.invalidate_album_covers();
                 self.filtered.dirty = true;
