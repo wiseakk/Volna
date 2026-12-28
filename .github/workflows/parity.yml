@@ -4,8 +4,9 @@
 # pipeline in release.yml stays untouched.
 #
 # Every downloaded third-party binary is digest-pinned. The macOS mpv is
-# built from source against a statically built FFmpeg so the archive carries
-# no dylib dependencies beyond the system frameworks.
+# built from source against a statically built FFmpeg, a minimal static
+# libplacebo and a static libass chain, so the archive carries no dylib
+# dependencies beyond the system frameworks (and the system Swift runtime).
 
 name: Parity trial builds
 
@@ -233,6 +234,106 @@ jobs:
             --arch=x86_64
           make -j"$(sysctl -n hw.ncpu)"
           make install
+      - name: Build libplacebo and libass chain (macOS)
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          set -euo pipefail
+          fetch_verified() {
+            local url="$1" out="$2" sha="$3" actual i
+            for i in 1 2 3 4; do
+              curl -sSL --max-time 600 --retry 3 -o "$out" "$url"
+              actual=$(shasum -a 256 "$out" | awk '{print $1}')
+              if [ "$actual" = "$sha" ]; then return 0; fi
+              echo "attempt $i/4: digest mismatch for $out ($actual), retrying"
+              sleep 5
+            done
+            echo "::error::$out digest mismatch after 4 attempts"
+            return 1
+          }
+          MESON=.meson-venv/bin/meson
+          LP="$PWD/lp-prefix"
+          DEP="$PWD/dep-prefix"
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          export PKG_CONFIG_PATH="$LP/lib/pkgconfig:$DEP/lib/pkgconfig"
+
+          # --- libplacebo v7.387.0 with every GPU backend disabled ---
+          # mpv's meson hard-requires libplacebo >= 7.387.0, but Volna runs
+          # mpv with --no-video, so no rendering backend is ever touched at
+          # runtime. Every pl_opengl_*/pl_d3d11_*/pl_vulkan_* call site in
+          # mpv sits behind PL_HAVE_* guards from libplacebo's config.h
+          # (all unset here) or behind mpv-side HAVE_* gates, so the minimal
+          # build satisfies the full static link. A recursive clone is
+          # mandatory: the shader preprocessor needs 3rdparty/glad plus the
+          # vendored jinja/markupsafe on PYTHONPATH.
+          git clone https://github.com/haasn/libplacebo libplacebo-src
+          cd libplacebo-src
+          git checkout 275f7dea27924cdd34ab2e6c20e448b6bc4fab65  # tag v7.387.0
+          git submodule update --init --recursive
+          $MESON setup build --prefix="$LP" --libdir=lib \
+            --buildtype=release -Ddefault_library=static \
+            -Dvulkan=disabled -Dopengl=disabled -Dd3d11=disabled \
+            -Dglslang=disabled -Dshaderc=disabled -Dlcms=disabled \
+            -Ddovi=disabled -Dlibdovi=disabled -Dxxhash=disabled \
+            -Dunwind=disabled -Dvk-proc-addr=disabled \
+            -Dgl-proc-addr=disabled -Ddemos=false
+          ninja -C build
+          ninja -C build install
+          cd ..
+
+          # --- static libass chain into one shared prefix ---
+          # Build order freetype -> fribidi -> harfbuzz -> libass; libass's
+          # generated .pc lists the whole closure as public Requires (the
+          # static branch of its configure), so mpv's pkg-config lookup
+          # resolves everything transitively.
+          fetch_verified \
+            https://download.savannah.gnu.org/releases/freetype/freetype-2.14.1.tar.xz \
+            freetype.tar.xz \
+            32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc
+          fetch_verified \
+            https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz \
+            fribidi.tar.xz \
+            1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f
+          fetch_verified \
+            https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz \
+            harfbuzz.tar.xz \
+            e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb
+          fetch_verified \
+            https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz \
+            libass.tar.xz \
+            2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+          tar xJf freetype.tar.xz
+          tar xJf fribidi.tar.xz
+          tar xJf harfbuzz.tar.xz
+          tar xJf libass.tar.xz
+
+          ( cd freetype-2.14.1 && ./configure --prefix="$DEP" \
+              --enable-static --disable-shared \
+              --with-zlib=no --with-bzip2=no --with-png=no \
+              --with-harfbuzz=no --with-brotli=no && \
+              make -j"$(sysctl -n hw.ncpu)" && make install )
+          ( cd fribidi-1.0.18 && $MESON setup build --prefix="$DEP" \
+              --buildtype=release -Ddefault_library=static \
+              -Dbin=false -Ddocs=false -Dtests=false && \
+              ninja -C build && ninja -C build install )
+          # harfbuzz needs no ragel: the release tarball ships the generated
+          # .hh state machines. glib/gobject/cairo/icu stay off so the build
+          # is pure libc++, and its freetype backend is off because libass
+          # shapes text through harfbuzz directly.
+          ( cd harfbuzz-15.2.0 && $MESON setup build --prefix="$DEP" \
+              --buildtype=release -Ddefault_library=static \
+              -Dglib=disabled -Dgobject=disabled -Dcairo=disabled \
+              -Dchafa=disabled -Dpng=disabled -Dzlib=disabled \
+              -Dicu=disabled -Dfreetype=disabled -Dgpu_demo=disabled \
+              -Dtests=disabled -Dintrospection=disabled -Ddocs=disabled \
+              -Dutilities=disabled && \
+              ninja -C build && ninja -C build install )
+          # libass keeps CoreText (system framework) for font fallback;
+          # fontconfig and libunibreak are auto-detected and silently off.
+          ( cd libass-0.17.5 && ./configure --prefix="$DEP" \
+              --enable-static --disable-shared && \
+              make -j"$(sysctl -n hw.ncpu)" && make install )
+
+          pkg-config --modversion libplacebo libass
       - name: Download and build mpv (macOS)
         if: matrix.os == 'macos-15-intel'
         run: |
@@ -241,7 +342,9 @@ jobs:
           echo 'bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd  mpv.tar.gz' | shasum -a 256 -c
           tar xzf mpv.tar.gz
           export MACOSX_DEPLOYMENT_TARGET=11.0
-          export PKG_CONFIG_PATH="$PWD/ffmpeg-prefix/lib/pkgconfig"
+          # The static ffmpeg and libass prefixes plus the minimal
+          # libplacebo prefix must all be visible to pkg-config at once.
+          export PKG_CONFIG_PATH="$PWD/ffmpeg-prefix/lib/pkgconfig:$PWD/lp-prefix/lib/pkgconfig:$PWD/dep-prefix/lib/pkgconfig"
           # Volna drives mpv with --no-video --load-scripts=no, so neither
           # Lua nor a JavaScript engine is needed; keeping them out keeps
           # the binary free of non-system dylibs.
@@ -251,10 +354,30 @@ jobs:
           # the source dir must be named explicitly or meson looks for
           # meson.build in the Volna root and fails with "Neither directory
           # ... contain a build file".
+          # prefer_static makes every pkg-config dependency resolve its
+          # static closure (Libs.private / Requires.private), which the
+          # static ffmpeg and libass builds rely on for a self-contained
+          # link.
+          # default_library=static keeps libmpv — whose objects the CLI
+          # player reuses via extract_all_objects — a static archive: the
+          # dependency chain is not compiled -fPIC and cannot be linked
+          # into a dylib.
           .meson-venv/bin/meson setup mpv-build mpv-0.42.0 --buildtype=release --prefix="$PWD/mpv-prefix" \
-            --libdir=lib -Dlua=disabled -Djavascript=disabled
+            --libdir=lib -Dlua=disabled -Djavascript=disabled \
+            -Dprefer_static=true -Ddefault_library=static
           ninja -C mpv-build
           cp mpv-build/mpv mpv-bin
+          # The static link carries every codec; stripping cuts the binary
+          # by ~70% without affecting the player.
+          strip mpv-bin
+          # Fail early if anything outside the system frameworks (or the
+          # system Swift runtime, linked via rpath) crept into the link.
+          bad=$(otool -L mpv-bin | tail -n +2 | awk '{print $1}' \
+            | grep -vE '^(/usr/lib/|/System/Library/|@)' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::mpv links non-system dylibs: $bad"
+            exit 1
+          fi
       - name: Download pinned macOS binaries
         if: matrix.os == 'macos-15-intel'
         run: |
