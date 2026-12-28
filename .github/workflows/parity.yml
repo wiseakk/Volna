@@ -90,11 +90,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          # SourceForge load-balances across mirrors; a truncated or stale
+          # mirror copy once slipped past a single digest check, so each
+          # download is retried until the pinned hash matches.
           function Get-Verified($url, $out, $sha) {
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $out `
-              -MaximumRetryCount 3 -RetryIntervalSec 5
-            $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
-            if ($hash -ne $sha) { throw "$out digest mismatch: $hash" }
+            for ($i = 1; $i -le 4; $i++) {
+              Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $out `
+                -TimeoutSec 600 -MaximumRetryCount 3 -RetryIntervalSec 5
+              $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+              if ($hash -eq $sha) { return }
+              Write-Host "attempt $i/4: digest mismatch for $out ($hash), retrying"
+              Start-Sleep -Seconds 5
+            }
+            throw "$out digest mismatch after 4 attempts: $hash (expected $sha)"
           }
           Get-Verified '${{ matrix.mpv_url }}' mpv.7z '${{ matrix.mpv_sha256 }}'
           Get-Verified 'https://github.com/wezterm/wezterm/releases/download/20240203-110809-5046fc22/${{ matrix.wezterm_zip }}' `
@@ -164,6 +172,10 @@ jobs:
       # ---------------- macOS ----------------
       - name: Install build tools (macOS)
         if: matrix.os == 'macos-15-intel'
+        env:
+          # brew's implicit auto-update once hung the runner for ~50 min;
+          # the image's bottles are fresh enough for a trial build.
+          HOMEBREW_NO_AUTO_UPDATE: 1
         run: brew install nasm meson ninja pkg-config
       - name: Cache static ffmpeg
         if: matrix.os == 'macos-15-intel'
@@ -177,8 +189,21 @@ jobs:
         if: matrix.os == 'macos-15-intel' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          curl -sSL -o ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
-          echo '8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac  ffmpeg.tar.xz' | shasum -a 256 -c
+          fetch_verified() {
+            local url="$1" out="$2" sha="$3" actual i
+            for i in 1 2 3 4; do
+              curl -sSL --max-time 600 --retry 3 -o "$out" "$url"
+              actual=$(shasum -a 256 "$out" | awk '{print $1}')
+              if [ "$actual" = "$sha" ]; then return 0; fi
+              echo "attempt $i/4: digest mismatch for $out ($actual), retrying"
+              sleep 5
+            done
+            echo "::error::$out digest mismatch after 4 attempts"
+            return 1
+          }
+          fetch_verified https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz \
+            ffmpeg.tar.xz \
+            8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
           tar xJf ffmpeg.tar.xz
           cd ffmpeg-8.1.4
           export MACOSX_DEPLOYMENT_TARGET=11.0
@@ -210,13 +235,26 @@ jobs:
         if: matrix.os == 'macos-15-intel'
         run: |
           set -euo pipefail
-          curl -sSL -o slskd.zip \
-            "https://github.com/slskd/slskd/releases/download/0.26.2/${{ matrix.slskd_zip }}"
-          echo '${{ matrix.slskd_sha256 }}  slskd.zip' | shasum -a 256 -c
+          fetch_verified() {
+            local url="$1" out="$2" sha="$3" actual i
+            for i in 1 2 3 4; do
+              curl -sSL --max-time 600 --retry 3 -o "$out" "$url"
+              actual=$(shasum -a 256 "$out" | awk '{print $1}')
+              if [ "$actual" = "$sha" ]; then return 0; fi
+              echo "attempt $i/4: digest mismatch for $out ($actual), retrying"
+              sleep 5
+            done
+            echo "::error::$out digest mismatch after 4 attempts"
+            return 1
+          }
+          fetch_verified \
+            "https://github.com/slskd/slskd/releases/download/0.26.2/${{ matrix.slskd_zip }}" \
+            slskd.zip '${{ matrix.slskd_sha256 }}'
           unzip -q slskd.zip -d slskd-unpacked
-          curl -sSL -o kitty.dmg \
-            https://github.com/kovidgoyal/kitty/releases/download/v0.51.1/kitty-0.51.1.dmg
-          echo '7a1c492103d7e5ff825351bdda1833bdf6f95d33da9e1ae22e52f61cc5ec013e  kitty.dmg' | shasum -a 256 -c
+          fetch_verified \
+            https://github.com/kovidgoyal/kitty/releases/download/v0.51.1/kitty-0.51.1.dmg \
+            kitty.dmg \
+            7a1c492103d7e5ff825351bdda1833bdf6f95d33da9e1ae22e52f61cc5ec013e
           mkdir -p kitty-mount
           hdiutil attach kitty.dmg -mountpoint "$PWD/kitty-mount" -nobrowse -quiet
           mkdir -p kitty-unpacked
