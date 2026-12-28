@@ -345,6 +345,14 @@ jobs:
           curl -sSL -o mpv.tar.gz https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
           echo 'bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd  mpv.tar.gz' | shasum -a 256 -c
           tar xzf mpv.tar.gz
+          # Upstream commit f32e7ef1e8cd (fixes mpv#18817), not in any
+          # release yet: View.isOpaque references the vulkan-gated
+          # MetalLayer class, so a cocoa build compiled without vulkan
+          # fails ("cannot find type 'MetalLayer' in scope"). Volna drives
+          # mpv with --no-video and never renders through the cocoa VO, so
+          # casting to the system CAMetalLayer instead is behaviorally
+          # irrelevant here; it only unblocks the compile.
+          patch -p1 -d mpv-0.42.0 < packaging/macos/mpv-0.42.0-macos-vulkan-off-view-swift.patch
           export MACOSX_DEPLOYMENT_TARGET=11.0
           # The static ffmpeg and libass prefixes plus the minimal
           # libplacebo prefix must all be visible to pkg-config at once.
