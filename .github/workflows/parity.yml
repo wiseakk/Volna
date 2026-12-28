@@ -95,9 +95,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # SourceForge load-balances across mirrors; a truncated or stale
-          # mirror copy once slipped past a single digest check, so each
-          # download is retried until the pinned hash matches.
+          # The retry loop guards against a transient truncation or a stale
+          # edge copy slipping past a single digest check; each download is
+          # repeated until the pinned hash matches.
           function Get-Verified($url, $out, $sha) {
             for ($i = 1; $i -le 4; $i++) {
               Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $out `
