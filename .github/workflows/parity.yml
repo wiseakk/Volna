@@ -36,8 +36,13 @@ jobs:
           - os: windows-latest
             platform: windows-x86_64
             archive: zip
+            # Same 7z shinchiro (the mpv-player-windows maintainer) also
+            # publishes on SourceForge; the GitHub release copy is
+            # byte-identical but served from a stable CDN, because
+            # downloads.sourceforge.net answers datacenter IPs with small
+            # rotating HTML pages instead of the archive.
             mpv_zip: mpv-x86_64-20261108-git-55d3feb45c.7z
-            mpv_url: https://downloads.sourceforge.net/project/mpv-player-windows/64bit/mpv-x86_64-20261108-git-55d3feb45c.7z
+            mpv_url: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261108/mpv-x86_64-20261108-git-55d3feb45c.7z
             mpv_sha256: 465faaafbf90527421ccc304870f02e59f3f47d3361a6f526ef95f40f8f2c2459
             wezterm_zip: WezTerm-windows-20240203-110809-5046fc22.zip
             wezterm_sha256: 57e5d03b585303d81e8b8e96d1230362852eb39aca92b3b29c7a42cfb82f9ac4

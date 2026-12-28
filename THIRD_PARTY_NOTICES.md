@@ -128,7 +128,7 @@ to Volna; each keeps its upstream license:
 
 | Program | Version | License | Source |
 | --- | --- | --- | --- |
-| [mpv](https://github.com/mpv-player/mpv) | Windows: 20261108 git build · macOS: 0.42.0 | GPL-2.0-or-later | Windows binary from the [mpv-player-windows](https://sourceforge.net/projects/mpv-player-windows/) project; the macOS binary is built from the v0.42.0 tag in CI |
+| [mpv](https://github.com/mpv-player/mpv) | Windows: 20261108 git build · macOS: 0.42.0 | GPL-2.0-or-later | Windows binary from the [mpv-player-windows](https://sourceforge.net/projects/mpv-player-windows/) project (fetched from the maintainer's [GitHub release mirror](https://github.com/shinchiro/mpv-winbuild-cmake/releases), byte-identical to the SourceForge upload); the macOS binary is built from the v0.42.0 tag in CI |
 | [WezTerm](https://github.com/wezterm/wezterm) | 20240203-110809-5046fc22 | MIT | Official Windows release archive |
 | [kitty](https://github.com/kovidgoyal/kitty) | 0.51.1 | GPL-3.0-or-later | Official macOS release DMG |
 | [slskd](https://github.com/slskd/slskd) | 0.26.2 | AGPL-3.0 | Official release ZIP; see [SLSKD-NOTICE.md](SLSKD-NOTICE.md) |
