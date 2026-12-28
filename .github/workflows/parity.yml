@@ -232,7 +232,11 @@ jobs:
           # Volna drives mpv with --no-video --load-scripts=no, so neither
           # Lua nor a JavaScript engine is needed; keeping them out keeps
           # the binary free of non-system dylibs.
-          meson setup mpv-build --buildtype=release --prefix="$PWD/mpv-prefix" \
+          # tar xzf unpacks the sources into mpv-0.42.0/ next to the
+          # workspace root, so meson needs the source dir named explicitly;
+          # without it meson looks for meson.build in the Volna root and
+          # fails with "Neither directory ... contain a build file".
+          meson setup mpv-build mpv-0.42.0 --buildtype=release --prefix="$PWD/mpv-prefix" \
             --libdir=lib -Dlua=disabled -Djavascript=disabled
           ninja -C mpv-build
           cp mpv-build/mpv mpv-bin
@@ -288,7 +292,14 @@ jobs:
           # Launcher app bundle: double-click entry point of the archive.
           osacompile -o "$stage/Volna.app" packaging/macos/volna-launcher.applescript
           mkdir -p "$stage/Volna.app/Contents/Resources"
-          iconutil -c icns packaging/icons -o "$stage/Volna.app/Contents/Resources/Volna.icns"
+          # iconutil rejects any input directory whose name does not end in
+          # ".iconset" ("Invalid Iconset"), so the committed PNGs (which are
+          # already named icon_WxH[@2x].png with matching dimensions) get
+          # staged into a temporary Volna.iconset.
+          iconset="$(mktemp -d)/Volna.iconset"
+          mkdir -p "$iconset"
+          cp packaging/icons/*.png "$iconset/"
+          iconutil -c icns "$iconset" -o "$stage/Volna.app/Contents/Resources/Volna.icns"
           info="$stage/Volna.app/Contents/Info.plist"
           for kv in "CFBundleName:Volna" "CFBundleIconFile:Volna"; do
             key="${kv%%:*"}; val="${kv#*:}"
