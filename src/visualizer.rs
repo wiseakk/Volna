@@ -1,14 +1,26 @@
-//! Real audio visualiser: capture the local PipeWire-Pulse playback monitor
-//! with `parec`, mix to mono, run an in-process FFT and emit smoothed
-//! logarithmic spectrum bands. Playback itself stays untouched in mpv.
+//! Real audio visualiser: capture the local playback monitor, mix to mono,
+//! run an in-process FFT and emit smoothed logarithmic spectrum bands.
+//! Playback itself stays untouched in mpv.
+//!
+//! The capture front-end is platform specific (PipeWire-Pulse `parec` on
+//! Linux, WASAPI loopback on Windows, CoreAudio process taps on macOS) but
+//! every front-end decodes into the same mono f32 pipeline and writes the
+//! same `vis worker ...` timing lines, so the analysis and the app-side
+//! behaviour are identical everywhere.
 
 use crate::config::VisualizerMode;
 use std::f32::consts::PI;
-use std::io::{Read, Write};
-use std::process::{Child, Command, Stdio};
+#[cfg(target_os = "linux")]
+use std::io::Read;
+use std::io::Write;
+use std::process::Child;
+#[cfg(target_os = "linux")]
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+#[cfg(target_os = "linux")]
+use std::thread;
+use std::thread::JoinHandle;
 use std::time::{Instant, SystemTime};
 
 pub const SAMPLE_RATE: u32 = 44_100;
@@ -27,20 +39,32 @@ const DECAY: f32 = 0.84;
 /// feeds raw PCM bytes in; each feed processes the newest complete window
 /// once and emits one smoothed band vector. Extracted from the capture
 /// thread so the latency tests can drive it with synthetic audio.
-struct SpectrumPipeline {
+///
+/// The sample rate is part of the state because non-Linux front-ends capture
+/// at the device mix rate (48 kHz on most Windows/macOS setups) instead of
+/// the fixed 44.1 kHz the Linux `parec` worker requests.
+pub(crate) struct SpectrumPipeline {
     pending: Vec<f32>,
     smoothed: Vec<f32>,
     /// Mono samples fed since creation; the stream position of `pending`'s
     /// last element is `fed - 1`.
     fed: usize,
+    sample_rate: u32,
 }
 
 impl SpectrumPipeline {
-    fn new() -> Self {
+    /// Linux `parec` front-end entry point: fixed 44.1 kHz s16le stereo.
+    #[cfg(any(test, target_os = "linux"))]
+    pub(crate) fn new() -> Self {
+        Self::with_sample_rate(SAMPLE_RATE)
+    }
+
+    pub(crate) fn with_sample_rate(sample_rate: u32) -> Self {
         Self {
             pending: Vec::with_capacity(FFT_SIZE * 2),
             smoothed: vec![0.0; BAND_COUNT],
             fed: 0,
+            sample_rate,
         }
     }
 
@@ -49,10 +73,19 @@ impl SpectrumPipeline {
     /// with the smoothed bands and the stream position of the analysed
     /// window's oldest sample. Short reads accumulate until a full window
     /// exists; an accumulated backlog is never replayed hop by hop.
-    fn feed(&mut self, bytes: &[u8], mut on_bands: impl FnMut(Vec<f32>, usize)) {
+    #[cfg(any(test, target_os = "linux"))]
+    fn feed(&mut self, bytes: &[u8], on_bands: impl FnMut(Vec<f32>, usize)) {
         let mixed = mix_stereo_pcm(bytes);
-        self.fed += mixed.len();
-        self.pending.extend(mixed);
+        self.feed_mono(&mixed, on_bands);
+    }
+
+    /// Mono f32 sibling of the Linux s16le `feed` path for the WASAPI/
+    /// CoreAudio front-ends, which decode their device format before
+    /// reaching this point. Same windowing and smoothing rules, byte-for-byte
+    /// identical output for the equivalent s16le stereo stream.
+    pub(crate) fn feed_mono(&mut self, mono: &[f32], mut on_bands: impl FnMut(Vec<f32>, usize)) {
+        self.fed += mono.len();
+        self.pending.extend(mono);
         if self.pending.len() >= FFT_SIZE {
             // Analyse the most recent window: bands always describe the
             // newest audio. Taking the oldest backlog instead would let the
@@ -62,7 +95,7 @@ impl SpectrumPipeline {
             // trailing window and re-apply smoothing to it.
             let start = self.pending.len() - FFT_SIZE;
             let window_start = self.fed - self.pending.len() + start;
-            let raw = spectrum_bands(&self.pending[start..], SAMPLE_RATE, BAND_COUNT);
+            let raw = spectrum_bands(&self.pending[start..], self.sample_rate, BAND_COUNT);
             for (s, r) in self.smoothed.iter_mut().zip(raw) {
                 *s = if r > *s {
                     *s + (r - *s) * ATTACK
@@ -139,6 +172,264 @@ pub fn mix_stereo_pcm(bytes: &[u8]) -> Vec<f32> {
     out
 }
 
+/// Layout of one PCM frame at a capture front-end. Built by the raw parsers
+/// below from the platform's native format descriptions (WAVEFORMATEX on
+/// Windows, `AudioStreamBasicDescription` on macOS) so the decode path is
+/// platform-independent and unit-testable on any host.
+///
+/// The shared decode section below is compiled only where a front-end (or
+/// the tests) needs it: the Linux `parec` worker decodes raw s16le itself
+/// and never builds a [`CaptureFormat`].
+#[cfg(any(test, target_os = "windows", target_os = "macos"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CaptureFormat {
+    pub sample_rate: u32,
+    pub channels: usize,
+    /// Bytes of one frame (all channels interleaved).
+    pub frame_bytes: usize,
+    /// Bytes of one sample (container width).
+    pub sample_bytes: usize,
+    /// Significant bits per sample (8/16/24/32/64).
+    pub bits: u16,
+    pub float: bool,
+    /// True for 8-bit unsigned (offset-binary) PCM.
+    pub unsigned: bool,
+}
+
+/// WAVEFORMATEX tag values (mmreg.h); the `windows` crate exports only some
+/// of them, and the parser works on raw bytes so it stays host-independent.
+#[cfg(any(test, target_os = "windows"))]
+const WAVE_FORMAT_PCM: u16 = 0x0001;
+#[cfg(any(test, target_os = "windows"))]
+const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
+#[cfg(any(test, target_os = "windows"))]
+const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+
+/// KSDATAFORMAT_SUBTYPE_PCM / KSDATAFORMAT_SUBTYPE_IEEE_FLOAT GUID bytes.
+/// Both share the tail `00 00 10 00 80 00 00 AA 00 38 9B 71`; only the first
+/// u32 differs (1 = PCM, 3 = IEEE float).
+#[cfg(any(test, target_os = "windows"))]
+const SUBTYPE_TAIL: [u8; 12] = [
+    0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+];
+
+/// Parses a raw WAVEFORMATEX (optionally WAVEFORMATEXTENSIBLE) byte blob as
+/// returned by `IAudioClient::GetMixFormat`. Layout: tag u16 @0, channels
+/// u16 @2, rate u32 @4, average bytes u32 @8, block align u16 @12, bits
+/// u16 @14, cbSize u16 @16; extensible adds valid bits u16 @18, channel
+/// mask u32 @20 and the 16-byte sub-format GUID @24 (40 bytes total).
+///
+/// The mapping mirrors cpal's WASAPI front-end: 8-bit PCM is unsigned
+/// offset-binary, 24 valid bits in a 4-byte container are upper-aligned
+/// (shifted by 8 before normalising), float comes only from the IEEE float
+/// tag or sub-format.
+#[cfg(any(test, target_os = "windows"))]
+pub(crate) fn parse_waveformatex(bytes: &[u8]) -> Option<CaptureFormat> {
+    if bytes.len() < 18 {
+        return None;
+    }
+    let tag = u16::from_le_bytes([bytes[0], bytes[1]]);
+    let channels = u16::from_le_bytes([bytes[2], bytes[3]]) as usize;
+    let sample_rate = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    let frame_bytes = u16::from_le_bytes([bytes[12], bytes[13]]) as usize;
+    let bits = u16::from_le_bytes([bytes[14], bytes[15]]);
+    let cb_size = u16::from_le_bytes([bytes[16], bytes[17]]) as usize;
+
+    // Valid bit depth and float-ness: from the extensible sub-format when
+    // present, otherwise directly from the tag.
+    let (valid_bits, float) = if tag == WAVE_FORMAT_EXTENSIBLE {
+        if bytes.len() < 40 || cb_size < 22 {
+            return None;
+        }
+        let valid = u16::from_le_bytes([bytes[18], bytes[19]]);
+        let subtype = &bytes[24..40];
+        let tail_ok = subtype[4..] == SUBTYPE_TAIL;
+        let data1 = u32::from_le_bytes(subtype[0..4].try_into().ok()?);
+        let float = match data1 {
+            0x0000_0001 if tail_ok => false,
+            0x0000_0003 if tail_ok => true,
+            _ => return None,
+        };
+        (valid, float)
+    } else {
+        match tag {
+            WAVE_FORMAT_PCM => (bits, false),
+            WAVE_FORMAT_IEEE_FLOAT => (bits, true),
+            _ => return None,
+        }
+    };
+
+    finish_capture_format(sample_rate, channels, frame_bytes, valid_bits, float)
+}
+
+/// Parses a raw `AudioStreamBasicDescription` byte blob (40 bytes: f64 rate
+/// @0, u32 formatID @8, u32 flags @12, u32 bytesPerPacket @16, u32
+/// framesPerPacket @20, u32 bytesPerFrame @24, u32 channelsPerFrame @28,
+/// u32 bitsPerChannel @32, u32 reserved @36) as read from the CoreAudio tap
+/// format property. Only linear PCM is supported; the IsFloat /
+/// IsSignedInteger / IsNonInterleaved flags decide the decode path.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn parse_asbd(bytes: &[u8]) -> Option<CaptureFormat> {
+    if bytes.len() < 40 {
+        return None;
+    }
+    let rate = f64::from_le_bytes(bytes[0..8].try_into().ok()?);
+    let format_id = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+    let flags = u32::from_le_bytes(bytes[12..16].try_into().ok()?);
+    let frame_bytes = u32::from_le_bytes(bytes[24..28].try_into().ok()?);
+    let channels = u32::from_le_bytes(bytes[28..32].try_into().ok()?);
+    let bits = u32::from_le_bytes(bytes[32..36].try_into().ok()?);
+    if format_id != 0x6C70_636D {
+        // kAudioFormatLinearPCM
+        return None;
+    }
+    let float = flags & 0x1 != 0;
+    let signed = flags & 0x4 != 0;
+    let valid_bits = bits as u16;
+    // 8-bit PCM is always unsigned offset-binary; everything else integer
+    // must carry the signed flag.
+    if !float && valid_bits != 8 && !signed {
+        return None;
+    }
+    // Process taps always deliver interleaved buffers; a non-interleaved
+    // ASBD would need a planar decode path we do not have, so refuse rather
+    // than guess (the visualiser then stays idle, playback unaffected).
+    if flags & 0x20 != 0 {
+        return None;
+    }
+    finish_capture_format(
+        rate.round() as u32,
+        channels as usize,
+        frame_bytes as usize,
+        valid_bits,
+        float,
+    )
+}
+
+/// Shared validation + [`CaptureFormat`] construction for both parsers.
+#[cfg(any(test, target_os = "windows", target_os = "macos"))]
+fn finish_capture_format(
+    sample_rate: u32,
+    channels: usize,
+    frame_bytes: usize,
+    valid_bits: u16,
+    float: bool,
+) -> Option<CaptureFormat> {
+    if sample_rate == 0
+        || channels == 0
+        || frame_bytes == 0
+        || !frame_bytes.is_multiple_of(channels)
+    {
+        return None;
+    }
+    let sample_bytes = frame_bytes / channels;
+    let supported = matches!(
+        (float, valid_bits, sample_bytes),
+        (true, 32, 4)
+            | (true, 64, 8)
+            | (false, 8, 1)
+            | (false, 16, 2)
+            | (false, 24, 3)
+            | (false, 24, 4)
+            | (false, 32, 4)
+    );
+    if !supported {
+        return None;
+    }
+    Some(CaptureFormat {
+        sample_rate,
+        channels,
+        frame_bytes,
+        sample_bytes,
+        bits: valid_bits,
+        float,
+        unsigned: !float && valid_bits == 8,
+    })
+}
+
+/// Decodes one sample slice into a normalised `-1.0..=1.0` value.
+///
+/// Integer scales match the Linux s16 path (16-bit divides by 32768, the
+/// same scale `mix_stereo_pcm` uses); 24 valid bits in a 4-byte container
+/// are upper-aligned and shifted by 8 before normalising, mirroring cpal's
+/// WASAPI I24 handling. 8-bit PCM is unsigned offset-binary.
+#[cfg(any(test, target_os = "windows", target_os = "macos"))]
+pub(crate) fn decode_sample(fmt: &CaptureFormat, bytes: &[u8]) -> f32 {
+    if bytes.len() < fmt.sample_bytes {
+        return 0.0;
+    }
+    if fmt.float {
+        return match fmt.bits {
+            32 => f32::from_le_bytes(bytes[0..4].try_into().unwrap()),
+            64 => f64::from_le_bytes(bytes[0..8].try_into().unwrap()) as f32,
+            _ => 0.0,
+        };
+    }
+    if fmt.unsigned {
+        return (f32::from(bytes[0]) - 128.0) / 128.0;
+    }
+    match (fmt.bits, fmt.sample_bytes) {
+        (16, 2) => i16::from_le_bytes([bytes[0], bytes[1]]) as f32 / 32768.0,
+        (24, 3) => {
+            let raw = (bytes[0] as i32) | ((bytes[1] as i32) << 8) | ((bytes[2] as i32) << 16);
+            // Sign-extend the 24-bit value to 32 bits.
+            let raw = if raw & 0x0080_0000 != 0 {
+                raw | !0x00FF_FFFF
+            } else {
+                raw
+            };
+            raw as f32 / 8388608.0
+        }
+        (24, 4) => (i32::from_le_bytes(bytes[0..4].try_into().unwrap()) >> 8) as f32 / 8388608.0,
+        (32, 4) => i32::from_le_bytes(bytes[0..4].try_into().unwrap()) as f32 / 2147483648.0,
+        _ => 0.0,
+    }
+}
+
+/// Decodes an interleaved byte stream into mono `f32` samples appended to
+/// `out`, averaging the channels of every frame. Trailing partial frames
+/// are ignored (the front-ends always hand over whole frames).
+#[cfg(any(test, target_os = "windows"))]
+pub(crate) fn decode_frames_mono(fmt: &CaptureFormat, bytes: &[u8], out: &mut Vec<f32>) {
+    if fmt.frame_bytes == 0 {
+        return;
+    }
+    let mut offset = 0;
+    while offset + fmt.frame_bytes <= bytes.len() {
+        out.push(decode_frame_mono(
+            fmt,
+            &bytes[offset..offset + fmt.frame_bytes],
+        ));
+        offset += fmt.frame_bytes;
+    }
+}
+
+/// Decodes a single interleaved frame into one normalised mono sample (the
+/// channel average). Allocation-free sibling of [`decode_frames_mono`] for
+/// real-time callbacks that cannot grow a `Vec`. Compiled wherever the
+/// Windows buffer decoder or the macOS IOProc needs it.
+#[cfg(any(test, target_os = "windows", target_os = "macos"))]
+pub(crate) fn decode_frame_mono(fmt: &CaptureFormat, frame: &[u8]) -> f32 {
+    let mut sum = 0.0f32;
+    for channel in 0..fmt.channels {
+        let start = channel * fmt.sample_bytes;
+        sum += decode_sample(fmt, &frame[start..start + fmt.sample_bytes]);
+    }
+    sum / fmt.channels as f32
+}
+
+/// Appends one timing line to the `VOLNA_VIS_TIMING` log as a single
+/// `write_all`, so the capture worker and the app thread cannot interleave
+/// mid-line. Shared by every platform worker.
+pub(crate) fn log_timing_line(log: &mut Option<std::fs::File>, text: &str) {
+    if let Some(file) = log.as_mut() {
+        let mut line = Vec::with_capacity(text.len() + 1);
+        line.extend_from_slice(text.as_bytes());
+        line.push(b'\n');
+        let _ = file.write_all(&line);
+    }
+}
+
 /// Computes log-spaced normalised spectrum bands (0.0..=1.0) from mono
 /// samples. The input is zero-padded/truncated to [`FFT_SIZE`].
 pub fn spectrum_bands(samples: &[f32], sample_rate: u32, band_count: usize) -> Vec<f32> {
@@ -198,6 +489,18 @@ impl VisualizerHandle {
             let _ = join.join();
         }
     }
+
+    /// Handle for front-ends that run in-process (WASAPI/CoreAudio workers
+    /// have no child recorder to reap): shutdown sets the stop flag and joins
+    /// the worker, whose exit path tears the platform capture down.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    pub(crate) fn in_process(stop: Arc<AtomicBool>, join: JoinHandle<()>) -> Self {
+        Self {
+            stop,
+            child: Arc::new(Mutex::new(None)),
+            join: Some(join),
+        }
+    }
 }
 
 /// Wall-clock seconds since the Unix epoch, used to correlate live timing
@@ -236,6 +539,7 @@ fn reap_capture(slot: &Mutex<Option<Child>>) {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn local_pulse_server(explicit: Option<&str>, runtime: Option<&str>) -> Option<String> {
     let server = match explicit.filter(|v| !v.is_empty()) {
         Some(s) => s.to_owned(),
@@ -248,6 +552,7 @@ fn local_pulse_server(explicit: Option<&str>, runtime: Option<&str>) -> Option<S
 
 /// Resolve the monitor using the *server's* sink→source relation. No guessed
 /// suffix, microphone/default source, or server-discovery fallback is allowed.
+#[cfg(target_os = "linux")]
 fn resolve_monitor(mut query: impl FnMut(&[&str]) -> Option<serde_json::Value>) -> Option<String> {
     let info = query(&["info"])?;
     if !info["server_name"]
@@ -278,6 +583,7 @@ fn resolve_monitor(mut query: impl FnMut(&[&str]) -> Option<serde_json::Value>) 
     Some(name.to_string())
 }
 
+#[cfg(target_os = "linux")]
 fn pactl_query(server: &str, args: &[&str]) -> Option<serde_json::Value> {
     let out = Command::new("timeout")
         .args(["--kill-after=0.15s", "0.65s", "pactl"])
@@ -296,6 +602,7 @@ fn pactl_query(server: &str, args: &[&str]) -> Option<serde_json::Value> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
+#[cfg(target_os = "linux")]
 fn monitor_capture_command(server: &str, monitor: &str) -> Command {
     let mut command = Command::new("parec");
     command
@@ -317,14 +624,45 @@ fn monitor_capture_command(server: &str, monitor: &str) -> Command {
     command
 }
 
-/// Starts discovery off the UI thread. Missing tools, unsupported backends,
-/// or a vanished monitor leave the visualizer idle; playback is independent.
+/// Starts capture off the UI thread and returns a handle, or `None` when
+/// the platform front-end cannot start. Missing tools, unsupported APIs or
+/// a vanished monitor leave the visualiser idle; playback is independent.
+///
+/// Front-ends:
+/// - Linux: `parec` on the PipeWire-Pulse playback monitor,
+/// - Windows: WASAPI loopback on the default render endpoint,
+/// - macOS: CoreAudio process tap over a private aggregate device.
 ///
 /// The callback receives the smoothed bands plus the instant of
 /// emission, so the app can measure capture→analysis→receive latency. When
 /// `VOLNA_VIS_TIMING` is set, per-emit stage timings (capture read duration
 /// and interval, analysis duration, emit interval) are appended to the log.
 pub fn spawn_audio_capture(
+    on_bands: impl Fn(Vec<f32>, Instant) + Send + 'static,
+) -> Option<VisualizerHandle> {
+    #[cfg(target_os = "linux")]
+    {
+        spawn_linux_capture(on_bands)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::visualizer_wasapi::spawn_capture(on_bands)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::visualizer_macos::spawn_capture(on_bands)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = on_bands;
+        None
+    }
+}
+
+/// Linux front-end: discovery runs off the UI thread; a missing tool, an
+/// unsupported backend or a vanished monitor leaves the visualiser idle.
+#[cfg(target_os = "linux")]
+fn spawn_linux_capture(
     on_bands: impl Fn(Vec<f32>, Instant) + Send + 'static,
 ) -> Option<VisualizerHandle> {
     let explicit = std::env::var("PULSE_SERVER").ok();
@@ -358,13 +696,10 @@ pub fn spawn_audio_capture(
             let mut pipeline = SpectrumPipeline::new();
             let mut buf = [0u8; 8192];
             let mut log = open_timing_log();
-            if let Some(log) = log.as_mut() {
-                // Single write_all per line: the app thread appends to the
-                // same file and a write() must not split into syscalls,
-                // or the two writers interleave mid-line.
-                let line = format!("vis worker_start wall={:.6}\n", wall_secs());
-                let _ = log.write_all(line.as_bytes());
-            }
+            log_timing_line(
+                &mut log,
+                &format!("vis worker_start wall={:.6}", wall_secs()),
+            );
             let mut last_read_end: Option<Instant> = None;
             let mut last_emit: Option<Instant> = None;
             while !stop_worker.load(Ordering::Relaxed) {
@@ -384,30 +719,30 @@ pub fn spawn_audio_capture(
                         let feed_start = Instant::now();
                         pipeline.feed(&buf[..read], &mut |bands, _| {
                             let emit = Instant::now();
-                            if let Some(log) = log.as_mut() {
-                                let feed_us = feed_start.elapsed().as_secs_f64() * 1e6;
-                                // Emit interval jitter: time between two
-                                // processed windows (nominal = read gap).
-                                let hop_us = last_emit
-                                    .map(|t| emit.duration_since(t).as_secs_f64() * 1e6)
-                                    .unwrap_or(-1.0);
-                                last_emit = Some(emit);
-                                let line = format!(
-                                    "vis worker wall={:.6} read_us={read_us:.0} gap_us={gap_us:.0} feed_us={feed_us:.0} hop_us={hop_us:.0}\n",
+                            let feed_us = feed_start.elapsed().as_secs_f64() * 1e6;
+                            // Emit interval jitter: time between two
+                            // processed windows (nominal = read gap).
+                            let hop_us = last_emit
+                                .map(|t| emit.duration_since(t).as_secs_f64() * 1e6)
+                                .unwrap_or(-1.0);
+                            last_emit = Some(emit);
+                            log_timing_line(
+                                &mut log,
+                                &format!(
+                                    "vis worker wall={:.6} read_us={read_us:.0} gap_us={gap_us:.0} feed_us={feed_us:.0} hop_us={hop_us:.0}",
                                     wall_secs()
-                                );
-                                let _ = log.write_all(line.as_bytes());
-                            }
+                                ),
+                            );
                             on_bands(bands, emit);
                         });
                     }
                     Err(_) => break,
                 }
             }
-            if let Some(log) = log.as_mut() {
-                let line = format!("vis worker_stop wall={:.6}\n", wall_secs());
-                let _ = log.write_all(line.as_bytes());
-            }
+            log_timing_line(
+                &mut log,
+                &format!("vis worker_stop wall={:.6}", wall_secs()),
+            );
             reap_capture(&child_worker);
         }).ok()?;
     Some(VisualizerHandle {
@@ -517,6 +852,7 @@ pub fn is_enabled(mode: VisualizerMode) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn monitor_capture_requests_interactive_record_latency() {
         let cmd = monitor_capture_command("unix:/fixture/socket", "speaker.monitor");
@@ -541,6 +877,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn refuses_remote_server_and_no_socket_discovery() {
         assert_eq!(
@@ -559,6 +896,7 @@ mod tests {
         assert_eq!(local_pulse_server(None, Some("relative")), None);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn refuses_legacy_pulse_before_lookup_and_never_uses_default_source() {
         let native = serde_json::json!({"server_name":"pulseaudio","default_sink_name":"out","default_source_name":"microphone"});
@@ -857,5 +1195,322 @@ mod tests {
             value >= 0.5,
             "tone in the newest samples must light up, got {value}"
         );
+    }
+
+    /// Builds a raw WAVEFORMATEX/WAVEFORMATEXTENSIBLE byte blob for tests.
+    fn wfx_bytes(
+        tag: u16,
+        channels: u16,
+        rate: u32,
+        align: u16,
+        bits: u16,
+        cb_size: u16,
+        valid: Option<u16>,
+        subformat: Option<[u8; 16]>,
+    ) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(&tag.to_le_bytes());
+        v.extend_from_slice(&channels.to_le_bytes());
+        v.extend_from_slice(&rate.to_le_bytes());
+        v.extend_from_slice(&0u32.to_le_bytes());
+        v.extend_from_slice(&align.to_le_bytes());
+        v.extend_from_slice(&bits.to_le_bytes());
+        v.extend_from_slice(&cb_size.to_le_bytes());
+        if let Some(valid) = valid {
+            v.extend_from_slice(&valid.to_le_bytes());
+            v.extend_from_slice(&0u32.to_le_bytes());
+            v.extend_from_slice(subformat.as_ref().unwrap());
+        }
+        v
+    }
+
+    /// KSDATAFORMAT_SUBTYPE_PCM / _IEEE_FLOAT GUID bytes.
+    fn subformat_pcm() -> [u8; 16] {
+        let mut g = [0u8; 16];
+        g[0..4].copy_from_slice(&1u32.to_le_bytes());
+        g[6..8].copy_from_slice(&0x0010u16.to_le_bytes());
+        g[8..16].copy_from_slice(&[0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71]);
+        g
+    }
+
+    fn subformat_float() -> [u8; 16] {
+        let mut g = subformat_pcm();
+        g[0..4].copy_from_slice(&3u32.to_le_bytes());
+        g
+    }
+
+    #[test]
+    fn waveformatex_parser_maps_device_formats() {
+        // Plain 16-bit PCM stereo 44.1 kHz — the classic GetMixFormat result.
+        let fmt = parse_waveformatex(&wfx_bytes(1, 2, 44_100, 4, 16, 0, None, None)).unwrap();
+        assert_eq!(
+            fmt,
+            CaptureFormat {
+                sample_rate: 44_100,
+                channels: 2,
+                frame_bytes: 4,
+                sample_bytes: 2,
+                bits: 16,
+                float: false,
+                unsigned: false,
+            }
+        );
+        // 8-bit PCM is unsigned offset-binary.
+        let fmt = parse_waveformatex(&wfx_bytes(1, 1, 44_100, 1, 8, 0, None, None)).unwrap();
+        assert!(fmt.unsigned && !fmt.float && fmt.bits == 8);
+        // Extensible 32-bit float stereo 48 kHz.
+        let fmt = parse_waveformatex(&wfx_bytes(
+            0xFFFE,
+            2,
+            48_000,
+            8,
+            32,
+            22,
+            Some(32),
+            Some(subformat_float()),
+        ))
+        .unwrap();
+        assert!(fmt.float && fmt.bits == 32 && fmt.sample_rate == 48_000);
+        // Extensible 24-valid-bits in a 4-byte container (upper aligned).
+        let fmt = parse_waveformatex(&wfx_bytes(
+            0xFFFE,
+            2,
+            48_000,
+            8,
+            32,
+            22,
+            Some(24),
+            Some(subformat_pcm()),
+        ))
+        .unwrap();
+        assert!(!fmt.float && fmt.bits == 24 && fmt.sample_bytes == 4);
+        // Rejections: unknown tag, unknown sub-format, ragged frame, short blob.
+        assert!(parse_waveformatex(&wfx_bytes(2, 2, 44_100, 4, 16, 0, None, None)).is_none());
+        assert!(
+            parse_waveformatex(&wfx_bytes(
+                0xFFFE,
+                2,
+                48_000,
+                8,
+                32,
+                22,
+                Some(32),
+                Some([0xAB; 16]),
+            ))
+            .is_none()
+        );
+        assert!(parse_waveformatex(&wfx_bytes(1, 3, 44_100, 4, 16, 0, None, None)).is_none());
+        assert!(parse_waveformatex(&[0x01, 0x00]).is_none());
+    }
+
+    /// Builds a raw AudioStreamBasicDescription byte blob for tests.
+    fn asbd_bytes(
+        rate: f64,
+        format_id: u32,
+        flags: u32,
+        frame_bytes: u32,
+        channels: u32,
+        bits: u32,
+    ) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(&rate.to_le_bytes());
+        v.extend_from_slice(&format_id.to_le_bytes());
+        v.extend_from_slice(&flags.to_le_bytes());
+        v.extend_from_slice(&0u32.to_le_bytes());
+        v.extend_from_slice(&1u32.to_le_bytes());
+        v.extend_from_slice(&frame_bytes.to_le_bytes());
+        v.extend_from_slice(&channels.to_le_bytes());
+        v.extend_from_slice(&bits.to_le_bytes());
+        v.extend_from_slice(&0u32.to_le_bytes());
+        v
+    }
+
+    #[test]
+    fn asbd_parser_maps_tap_formats() {
+        const LINEAR_PCM: u32 = 0x6C70_636D;
+        // Float32 stereo interleaved 48 kHz — the usual tap format.
+        let fmt = parse_asbd(&asbd_bytes(48_000.0, LINEAR_PCM, 0x1, 8, 2, 32)).unwrap();
+        assert!(fmt.float && fmt.bits == 32 && fmt.channels == 2);
+        // Signed 16-bit stereo.
+        let fmt = parse_asbd(&asbd_bytes(44_100.0, LINEAR_PCM, 0x4, 4, 2, 16)).unwrap();
+        assert!(!fmt.float && fmt.bits == 16);
+        // Non-interleaved is refused: taps always deliver interleaved
+        // buffers, so there is no planar decode path to fall back on.
+        assert!(parse_asbd(&asbd_bytes(48_000.0, LINEAR_PCM, 0x1 | 0x20, 4, 2, 32)).is_none());
+        // 8-bit is unsigned offset-binary even without the signed flag.
+        let fmt = parse_asbd(&asbd_bytes(44_100.0, LINEAR_PCM, 0x0, 1, 1, 8)).unwrap();
+        assert!(fmt.unsigned);
+        // Rejections: non-PCM format ID, signed integer without the flag.
+        assert!(parse_asbd(&asbd_bytes(48_000.0, 0x2000_0000, 0x1, 8, 2, 32)).is_none());
+        assert!(parse_asbd(&asbd_bytes(44_100.0, LINEAR_PCM, 0x0, 4, 2, 16)).is_none());
+        assert!(parse_asbd(&asbd_bytes(48_000.0, LINEAR_PCM, 0x1, 8, 0, 32)).is_none());
+        assert!(parse_asbd(&[0u8; 16]).is_none());
+    }
+
+    #[test]
+    fn decode_sample_normalizes_every_supported_layout() {
+        let f16 = CaptureFormat {
+            sample_rate: 44_100,
+            channels: 1,
+            frame_bytes: 2,
+            sample_bytes: 2,
+            bits: 16,
+            float: false,
+            unsigned: false,
+        };
+        assert!((decode_sample(&f16, &32767i16.to_le_bytes()) - 32767.0 / 32768.0).abs() < 1e-6);
+        assert!((decode_sample(&f16, &(-32768i16).to_le_bytes()) + 1.0).abs() < 1e-6);
+        let f8 = CaptureFormat {
+            unsigned: true,
+            bits: 8,
+            sample_bytes: 1,
+            frame_bytes: 1,
+            ..f16
+        };
+        assert!(decode_sample(&f8, &[128]).abs() < 1e-6);
+        assert!((decode_sample(&f8, &[0]) + 1.0).abs() < 1e-6);
+        assert!((decode_sample(&f8, &[255]) - 127.0 / 128.0).abs() < 1e-6);
+        // Packed 24-bit, both polarities. 0.5 = 0x40_00_00.
+        let f24p = CaptureFormat {
+            bits: 24,
+            sample_bytes: 3,
+            frame_bytes: 3,
+            ..f16
+        };
+        let pos = [0x00u8, 0x00, 0x40];
+        assert!((decode_sample(&f24p, &pos) - 0.5).abs() < 1e-6);
+        // Full-scale negative is 0x80_00_00 (0xFF_FF_FF is only -1 LSB).
+        let neg = [0x00u8, 0x00, 0x80];
+        assert!((decode_sample(&f24p, &neg) + 1.0).abs() < 1e-6);
+        assert!(decode_sample(&f24p, &[0xFFu8; 3]).abs() < 1e-6);
+        // 24 valid bits in a 4-byte container: upper aligned, shift by 8.
+        let f24c = CaptureFormat {
+            bits: 24,
+            sample_bytes: 4,
+            frame_bytes: 4,
+            ..f16
+        };
+        let v = (8388607i32 << 8) | 0xFF; // full-scale positive, junk in the low byte
+        assert!((decode_sample(&f24c, &v.to_le_bytes()) - 8388607.0 / 8388608.0).abs() < 1e-6);
+        let v = -8388608i32 << 8; // full-scale negative
+        assert!((decode_sample(&f24c, &v.to_le_bytes()) + 1.0).abs() < 1e-6);
+        // 32-bit integer and float pass-through.
+        let f32i = CaptureFormat {
+            bits: 32,
+            sample_bytes: 4,
+            frame_bytes: 4,
+            ..f16
+        };
+        assert!((decode_sample(&f32i, &2147483647i32.to_le_bytes()) - 1.0).abs() < 1e-6);
+        let ff = CaptureFormat {
+            float: true,
+            bits: 32,
+            sample_bytes: 4,
+            frame_bytes: 4,
+            ..f16
+        };
+        assert!((decode_sample(&ff, &0.25f32.to_le_bytes()) - 0.25).abs() < 1e-6);
+        let f64f = CaptureFormat {
+            float: true,
+            bits: 64,
+            sample_bytes: 8,
+            frame_bytes: 8,
+            ..f16
+        };
+        assert!((decode_sample(&f64f, &(-0.5f64).to_le_bytes()) + 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn decode_frames_averages_channels_and_ignores_partial_frames() {
+        let fmt = CaptureFormat {
+            sample_rate: 44_100,
+            channels: 2,
+            frame_bytes: 4,
+            sample_bytes: 2,
+            bits: 16,
+            float: false,
+            unsigned: false,
+        };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&16384i16.to_le_bytes());
+        bytes.extend_from_slice(&32767i16.to_le_bytes());
+        bytes.push(0x01); // partial trailing frame: ignored
+        let mut out = Vec::new();
+        decode_frames_mono(&fmt, &bytes, &mut out);
+        assert_eq!(out.len(), 1);
+        let expected = (16384.0 + 32767.0) / 2.0 / 32768.0;
+        assert!((out[0] - expected).abs() < 1e-6, "got {}", out[0]);
+    }
+
+    /// The mono front-ends must produce exactly the same pipeline stream as
+    /// the s16le byte path for equivalent audio: same windows, same bands.
+    #[test]
+    fn feed_mono_matches_the_s16_byte_path() {
+        let mono_in: Vec<f32> = (0..4096)
+            .map(|i| {
+                let phase = 2.0 * PI * 1000.0 * i as f32 / SAMPLE_RATE as f32;
+                (phase.sin() * 0.7 * ((i / 512) % 2) as f32) as f32
+            })
+            .collect();
+        // Equivalent stereo s16 stream: both channels carry the same sample.
+        let mut bytes = Vec::with_capacity(mono_in.len() * 4);
+        for &s in &mono_in {
+            let v = (s * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
+            bytes.extend_from_slice(&v.to_le_bytes());
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut a = SpectrumPipeline::new();
+        let mut b = SpectrumPipeline::new();
+        let mut emissions_a: Vec<(usize, Vec<f32>)> = Vec::new();
+        let mut emissions_b: Vec<(usize, Vec<f32>)> = Vec::new();
+        a.feed(&bytes, |bands, w| emissions_a.push((w, bands)));
+        b.feed_mono(&mono_in, |bands, w| emissions_b.push((w, bands)));
+        assert_eq!(emissions_a.len(), emissions_b.len());
+        assert!(!emissions_a.is_empty());
+        for (i, ((wa, ba), (wb, bb))) in emissions_a.iter().zip(&emissions_b).enumerate() {
+            assert_eq!(wa, wb, "window position diverged at emission {i}");
+            for (x, y) in ba.iter().zip(bb) {
+                assert!(
+                    (x - y).abs() < 1e-3,
+                    "band {x} != {y} at emission {i} (s16 quantisation noise)"
+                );
+            }
+        }
+    }
+
+    /// A pipeline built for a different capture rate still tracks a 1 kHz
+    /// tone in the same band neighbourhood (the log-spaced band layout is
+    /// rate-independent below 16 kHz; only the FFT bin mapping changes).
+    /// The argmax is allowed to slip one band: at coarse bin resolutions
+    /// (96 kHz → 93.75 Hz/bin) the Hann main lobe crosses the bin shared by
+    /// two adjacent bands, and the high-band tilt then breaks the tie one
+    /// band up. The tone's own band must still light up strongly.
+    #[test]
+    fn pipeline_tracks_tone_at_device_sample_rates() {
+        for rate in [44_100u32, 48_000, 96_000] {
+            let mut pipeline = SpectrumPipeline::with_sample_rate(rate);
+            let samples: Vec<f32> = (0..FFT_SIZE * 2)
+                .map(|i| (2.0 * PI * 1000.0 * i as f32 / rate as f32).sin() * 0.9)
+                .collect();
+            let band = band_of(1000.0);
+            let mut peak: Option<(usize, f32, f32)> = None;
+            pipeline.feed_mono(&samples, |bands, _| {
+                let (idx, value) = bands
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+                    .unwrap();
+                peak = Some((idx, value, bands[band]));
+            });
+            let (idx, value, own) = peak.expect("an emission arrived");
+            assert!(value >= 0.5, "tone invisible at {rate} Hz: {value}");
+            assert!(own >= 0.5, "tone band {} dark at {rate} Hz: {own}", band);
+            assert!(
+                idx <= band + 1 && idx + 1 >= band,
+                "peak band {} drifted from {band} at {rate} Hz",
+                idx
+            );
+        }
     }
 }

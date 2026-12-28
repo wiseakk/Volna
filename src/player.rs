@@ -29,6 +29,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod windows_pipe {
     use std::io;
 
+    // The module deliberately mirrors the Win32 C names; HANDLE stays as-is.
+    #[allow(clippy::upper_case_acronyms)]
     type HANDLE = *mut std::ffi::c_void;
 
     const GENERIC_READ: u32 = 0x8000_0000;

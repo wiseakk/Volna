@@ -22,6 +22,10 @@ pub mod transfers;
 pub mod ui;
 pub mod util;
 pub mod visualizer;
+#[cfg(target_os = "macos")]
+pub mod visualizer_macos;
+#[cfg(target_os = "windows")]
+pub mod visualizer_wasapi;
 #[cfg(not(feature = "soulseek-edition"))]
 pub mod yandex;
 #[cfg(not(feature = "soulseek-edition"))]

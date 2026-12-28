@@ -676,6 +676,10 @@ pub struct App {
     pub visualizer_symbol_phase: u64,
     pub visualizer_handle: Option<VisualizerHandle>,
     visualizer_requested: bool,
+    /// Set once the Windows/macOS capture setup has failed, so the toast
+    /// explaining the idle spectrum appears at most one time per run.
+    #[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+    visualizer_unavailable_notified: bool,
     pub last_visualizer_update: Instant,
     vis_timing: Option<VisTimingLog>,
     pub album_grid_cols: usize,
@@ -835,6 +839,7 @@ impl App {
             visualizer_symbol_phase: 0,
             visualizer_handle: None,
             visualizer_requested: false,
+            visualizer_unavailable_notified: false,
             last_visualizer_update: now,
             vis_timing: crate::visualizer::open_timing_log().map(|file| VisTimingLog {
                 file,
@@ -5527,9 +5532,20 @@ impl App {
             return;
         }
         let tx = self.tx.clone();
-        self.visualizer_handle = crate::visualizer::spawn_audio_capture(move |bands, emit| {
+        let handle = crate::visualizer::spawn_audio_capture(move |bands, emit| {
             let _ = tx.send(AppEvent::Audio(bands, Some(emit)));
         });
+        // Windows/macOS setup is synchronous, so `None` means the platform
+        // cannot provide capture (an old macOS without process taps, a
+        // missing symbol, an unsupported tap format, no render endpoint).
+        // Say so once per run instead of leaving the spectrum silently idle;
+        // Linux keeps its reference behaviour and simply stays idle.
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        if handle.is_none() && !self.visualizer_unavailable_notified {
+            self.visualizer_unavailable_notified = true;
+            self.toast_warn("Audio capture unavailable; the visualiser stays idle");
+        }
+        self.visualizer_handle = handle;
     }
 
     pub(crate) fn lyric_position(&self) -> f64 {
