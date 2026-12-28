@@ -60,6 +60,10 @@ fn main() {
 #[cfg(windows)]
 fn message_box(text: &str) {
     // user32::MessageBoxW through raw FFI: keeps the launcher dependency-free.
+    // Plain rustc does not pull user32 in by default (only kernel32 and
+    // friends), so the library has to be named explicitly or link.exe fails
+    // with LNK2019 on MessageBoxW.
+    #[link(name = "user32")]
     unsafe extern "system" {
         fn MessageBoxW(
             hwnd: *mut core::ffi::c_void,
