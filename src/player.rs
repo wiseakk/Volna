@@ -311,9 +311,16 @@ pub enum PlayerEvent {
     FileLoaded,
     FileEnded {
         reason: String,
+        /// mpv's `file_error` detail for `reason: "error"` events, when present.
+        detail: Option<String>,
     },
     Error(String),
 }
+
+/// Request IDs at or above this base belong to `loadfile` commands; IDs below
+/// it are the App's seek tracker. mpv replies with `request_id: 0` for
+/// untracked commands, so the two ranges never collide in practice.
+pub const LOAD_ID_BASE: u64 = 2_000_000_000;
 
 #[derive(Clone, Copy)]
 pub(crate) enum FadeDirection {
@@ -491,8 +498,14 @@ impl Drop for Player {
 }
 
 /// Builds mpv's `loadfile` command. Per-file options (`pause`, `start`,
-/// headers) are applied atomically while the file is loaded.
-pub fn loadfile_command(media: &ResolvedMedia, pause: bool, start: Option<f64>) -> Value {
+/// headers) are applied atomically while the file is loaded. A `request_id`
+/// lets the IPC tracker match mpv's reply to this exact command.
+pub fn loadfile_command(
+    media: &ResolvedMedia,
+    pause: bool,
+    start: Option<f64>,
+    request_id: Option<u64>,
+) -> Value {
     let mut options = vec![format!("pause={}", if pause { "yes" } else { "no" })];
     if let Some(secs) = start.filter(|s| s.is_finite() && *s > 0.0) {
         options.push(format!("start={secs:.3}"));
@@ -506,9 +519,13 @@ pub fn loadfile_command(media: &ResolvedMedia, pause: bool, start: Option<f64>) 
             .join(",");
         options.push(format!("http-header-fields={headers}"));
     }
-    json!({
+    let mut command = json!({
         "command": ["loadfile", media.url, "replace", "-1", options.join(",")]
-    })
+    });
+    if let Some(id) = request_id {
+        command["request_id"] = json!(id);
+    }
+    command
 }
 
 /// Parses a single JSON line emitted by mpv. Returns `None` for responses and
@@ -538,25 +555,43 @@ fn parse_mpv_event(value: &Value) -> Option<PlayerEvent> {
                 .and_then(Value::as_str)
                 .unwrap_or("unknown")
                 .to_string();
-            Some(PlayerEvent::FileEnded { reason })
+            let detail = value
+                .get("file_error")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            Some(PlayerEvent::FileEnded { reason, detail })
         }
         _ => None,
     }
 }
 
+/// Tracks the two kinds of tracked IPC replies: seek commands (App IDs below
+/// `LOAD_ID_BASE`) and `loadfile` commands (IDs at or above `LOAD_ID_BASE`).
 /// A command reply acknowledges acceptance, not arrival at the seek point.
-/// Wait for the seek and playback-restart from the same IPC stream. The UI
-/// submits at most one tracked seek at a time during normal operation.
+/// Wait for the seek and playback-restart from the same IPC stream. A load
+/// reply only proves mpv accepted the command; `file-loaded` confirms it. The
+/// UI submits at most one tracked seek at a time during normal operation.
 #[derive(Default)]
-struct SeekObserver {
+struct IpcObserver {
     accepted: Option<(u64, bool, Option<f64>)>,
 }
 
-impl SeekObserver {
+impl IpcObserver {
     fn handle(&mut self, value: &Value, emit: &dyn Fn(PlayerEvent)) {
         if let Some(id) = value.get("request_id").and_then(Value::as_u64)
             && id != 0
         {
+            if id >= LOAD_ID_BASE {
+                // Loadfile reply: success is still pending `file-loaded`;
+                // anything else means mpv rejected the command outright.
+                match value.get("error").and_then(Value::as_str) {
+                    Some("success") | None => {}
+                    Some(err) => emit(PlayerEvent::Error(format!(
+                        "mpv refused the load request: {err}"
+                    ))),
+                }
+                return;
+            }
             if value.get("error").and_then(Value::as_str) == Some("success") {
                 self.accepted = Some((id, false, None));
             } else {
@@ -770,11 +805,11 @@ fn worker_main(
             .name("volna-mpv-reader".into())
             .spawn(move || {
                 let reader = BufReader::new(stream);
-                let mut seek = SeekObserver::default();
+                let mut observer = IpcObserver::default();
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
                     if let Ok(value) = serde_json::from_str(&line) {
-                        seek.handle(&value, &*on_event);
+                        observer.handle(&value, &*on_event);
                     }
                 }
                 if !shutdown.load(Ordering::SeqCst) {
@@ -803,6 +838,7 @@ fn worker_main(
     let mut gain = initial_gain;
     let mut fade: Option<GainFade> = None;
     let mut last_update = Instant::now();
+    let mut next_load_id = LOAD_ID_BASE;
     loop {
         // Device gain advances on the player worker, independent of the UI FPS.
         let now = Instant::now();
@@ -836,7 +872,16 @@ fn worker_main(
                 media,
                 pause,
                 start,
-            } => write_json(&mut writer, &loadfile_command(&media, pause, start)),
+            } => {
+                // Track the load so mpv's reply (or rejection) is attributable
+                // to this exact command instead of a generic request_id 0.
+                let id = next_load_id;
+                next_load_id = if id == u64::MAX { LOAD_ID_BASE } else { id + 1 };
+                write_json(
+                    &mut writer,
+                    &loadfile_command(&media, pause, start, Some(id)),
+                )
+            }
             PlayerCommand::SetPause(paused) => write_json(
                 &mut writer,
                 &json!({"command": ["set_property", "pause", paused]}),
@@ -1032,7 +1077,18 @@ mod tests {
         assert_eq!(
             parse_mpv_line(r#"{"event":"end-file","reason":"eof"}"#),
             Some(PlayerEvent::FileEnded {
-                reason: "eof".into()
+                reason: "eof".into(),
+                detail: None,
+            })
+        );
+        // Real mpv failure events carry a `file_error` detail.
+        assert_eq!(
+            parse_mpv_line(
+                r#"{"event":"end-file","reason":"error","file_error":"loading failed"}"#
+            ),
+            Some(PlayerEvent::FileEnded {
+                reason: "error".into(),
+                detail: Some("loading failed".into()),
             })
         );
         assert_eq!(parse_mpv_line(r#"{"error":"success","event":"x"}"#), None);
@@ -1040,9 +1096,45 @@ mod tests {
     }
 
     #[test]
+    fn ipc_observer_tracks_load_replies_separately_from_seeks() {
+        use std::cell::RefCell;
+        let mut observer = IpcObserver::default();
+        let events = RefCell::new(Vec::new());
+        let cb = |event| events.borrow_mut().push(event);
+        // A successful load reply is silent; file-loaded confirms the load.
+        observer.handle(
+            &json!({"request_id": LOAD_ID_BASE, "error": "success",
+                    "data": {"playlist_entry_id": 3}}),
+            &cb,
+        );
+        assert!(events.borrow().is_empty());
+        // A rejected load surfaces immediately as an error.
+        observer.handle(
+            &json!({"request_id": LOAD_ID_BASE + 1, "error": "invalid argument"}),
+            &cb,
+        );
+        // Seek replies keep their own tracking below the load range. A seek
+        // only completes once mpv emits its `seek` event and then restarts.
+        observer.handle(&json!({"request_id": 9, "error": "success"}), &cb);
+        observer.handle(&json!({"event": "seek"}), &cb);
+        observer.handle(&json!({"event": "playback-restart"}), &cb);
+        assert_eq!(
+            *events.borrow(),
+            [
+                PlayerEvent::Error("mpv refused the load request: invalid argument".into()),
+                PlayerEvent::SeekFinished {
+                    id: 9,
+                    position: None,
+                    success: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn seek_ipc_waits_for_restart_after_matching_seek_and_preserves_engine_sample() {
         use std::cell::RefCell;
-        let mut seek = SeekObserver::default();
+        let mut seek = IpcObserver::default();
         let events = RefCell::new(Vec::new());
         let cb = |event| events.borrow_mut().push(event);
         for line in [
@@ -1086,15 +1178,23 @@ mod tests {
             url: "/music/a b.flac".into(),
             http_headers: vec![],
         };
-        let cmd = loadfile_command(&media, true, Some(12.3456));
+        let cmd = loadfile_command(&media, true, Some(12.3456), None);
         assert_eq!(
             cmd,
             json!({"command": ["loadfile", "/music/a b.flac", "replace", "-1", "pause=yes,start=12.346"]})
         );
-        let cmd = loadfile_command(&media, false, None);
+        let cmd = loadfile_command(&media, false, None, None);
         assert_eq!(
             cmd,
             json!({"command": ["loadfile", "/music/a b.flac", "replace", "-1", "pause=no"]})
+        );
+        let cmd = loadfile_command(&media, false, None, Some(LOAD_ID_BASE));
+        assert_eq!(
+            cmd,
+            json!({
+                "command": ["loadfile", "/music/a b.flac", "replace", "-1", "pause=no"],
+                "request_id": LOAD_ID_BASE,
+            })
         );
     }
 

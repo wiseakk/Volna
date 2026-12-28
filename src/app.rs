@@ -542,6 +542,13 @@ struct VisTimingLog {
 
 const SEEK_TIMEOUT: Duration = Duration::from_millis(750);
 
+/// How long a started track may stay silent before Volna reports the load as
+/// failed. mpv emits `end-file` promptly for missing or corrupt local files,
+/// but an unreachable remote stream can produce no event at all; without this
+/// watchdog the UI would show "Loading" forever. The watchdog only reports
+/// and unblocks the interface: a late `file-loaded` still resumes playback.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+
 struct InFlightSeek {
     id: u64,
     target: f64,
@@ -578,6 +585,8 @@ pub struct App {
     pub paused: bool,
     pub ended: bool,
     pub awaiting_load: bool,
+    /// Deadline of the current `awaiting_load`; set only by `start_current`.
+    load_deadline: Option<Instant>,
     pub pending_seek: Option<f64>,
     in_flight_seek: Option<InFlightSeek>,
     next_seek_id: u64,
@@ -741,6 +750,7 @@ impl App {
             paused: true,
             ended: false,
             awaiting_load: false,
+            load_deadline: None,
             pending_seek: None,
             in_flight_seek: None,
             next_seek_id: 1,
@@ -4483,6 +4493,7 @@ impl App {
         match resolver.resolve(&track.source) {
             Ok(media) => {
                 self.active = true;
+                self.load_deadline = Some(Instant::now() + LOAD_TIMEOUT);
                 let start_opt = (start_pos > 0.0).then_some(start_pos);
                 self.player.play(media, start_opt, paused);
             }
@@ -4491,6 +4502,7 @@ impl App {
                 self.paused = true;
                 self.ended = false;
                 self.awaiting_load = false;
+                self.load_deadline = None;
                 self.duration = track.duration.max(0.0);
                 self.position = 0.0;
                 self.toast_error(format!("Cannot play: {err}"));
@@ -4810,6 +4822,7 @@ impl App {
         self.paused = false;
         self.ended = false;
         self.awaiting_load = false;
+        self.load_deadline = None;
         self.active = true;
         self.pending_seek = None;
         self.in_flight_seek = None;
@@ -4968,13 +4981,14 @@ impl App {
                 self.last_tick = Instant::now();
                 self.mpv_error = None;
                 self.awaiting_load = false;
+                self.load_deadline = None;
                 self.active = true;
                 self.ended = false;
                 if let Some(seek) = self.pending_seek.take() {
                     self.begin_seek(seek, self.position, Instant::now());
                 }
             }
-            PlayerEvent::FileEnded { reason } => {
+            PlayerEvent::FileEnded { reason, detail } => {
                 self.in_flight_seek = None;
                 self.lyric_seek_anchor = None;
                 match reason.as_str() {
@@ -4989,10 +5003,20 @@ impl App {
                         self.paused = true;
                         self.ended = true;
                         self.awaiting_load = false;
-                        self.toast_error("Playback error for this track");
+                        self.load_deadline = None;
+                        // mpv names the failure ("loading failed", "demux
+                        // probing failed", …); surface it instead of hiding
+                        // the cause behind a generic message.
+                        let cause = detail.as_deref().unwrap_or("unknown mpv error");
+                        self.toast_error(format!("Playback error: {cause}"));
                     }
                     _ => {
-                        self.awaiting_load = false;
+                        // "stop" and friends end the *previous* file when a
+                        // new loadfile replaces it, so while a load is
+                        // pending they must not cancel the wait. The new
+                        // file-loaded (or the watchdog) resolves it. When no
+                        // load is pending there is nothing to clear either:
+                        // every stop path already resets the state itself.
                     }
                 }
             }
@@ -5003,6 +5027,7 @@ impl App {
                 self.active = false;
                 self.paused = true;
                 self.awaiting_load = false;
+                self.load_deadline = None;
                 self.mpv_error = Some(message.clone());
                 self.toast_error(message);
             }
@@ -5855,6 +5880,22 @@ impl App {
         {
             self.finish_seek(seek.id, None, false, now);
         }
+        // Load watchdog: mpv can stay silent forever on an unreachable
+        // stream. Report the failure and unblock the interface without
+        // killing the selection; a late file-loaded would still resume.
+        if self.awaiting_load && self.load_deadline.is_some_and(|deadline| now >= deadline) {
+            self.awaiting_load = false;
+            self.load_deadline = None;
+            self.active = false;
+            self.paused = true;
+            self.ended = false;
+            self.mpv_error = Some(
+                "Playback did not start: mpv stayed silent (the track may be unreachable)".into(),
+            );
+            self.toast_error("Playback did not start in time; the track may be unreachable");
+            self.state_dirty = true;
+            self.redraw_requested = true;
+        }
         let dt = now
             .duration_since(self.last_tick)
             .as_secs_f64()
@@ -6234,6 +6275,7 @@ mod tests {
             0,
             PlayerEvent::FileEnded {
                 reason: "eof".into(),
+                detail: None,
             },
         );
         assert_eq!(app.current, Some(1));
@@ -6245,6 +6287,7 @@ mod tests {
             0,
             PlayerEvent::FileEnded {
                 reason: "eof".into(),
+                detail: None,
             },
         );
         send(&mut app, 0, PlayerEvent::TimePos(119.0));
@@ -6273,10 +6316,92 @@ mod tests {
         assert_eq!((app.current, app.position), (Some(0), 116.0));
         app.handle_player_event(PlayerEvent::FileEnded {
             reason: "eof".into(),
+            detail: None,
         });
         assert_eq!(app.current, Some(1));
         assert!(app.awaiting_load && !app.crossfade_failed);
         assert_eq!(app.position, 0.0);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn load_watchdog_reports_silence_and_unblocks_the_interface() {
+        let (mut app, base) = test_app("load-watchdog");
+        app.queue = sample_tracks();
+        app.current = Some(0);
+        app.active = true;
+        app.paused = false;
+        app.awaiting_load = true;
+        // A deadline already in the past; the next frame must fire the watchdog.
+        app.load_deadline = Some(Instant::now() - Duration::from_secs(1));
+        app.on_frame(Instant::now());
+        // The wait is released, playback is parked, and the cause is surfaced.
+        assert!(!app.awaiting_load && app.load_deadline.is_none());
+        assert!(!app.active && app.paused && !app.ended);
+        assert!(app.mpv_error.is_some());
+        let toast = app.toast.as_ref().expect("watchdog should toast");
+        assert_eq!(toast.kind, ToastKind::Error);
+        assert!(toast.text.contains("did not start"));
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn load_watchdog_ignores_a_fresh_load_and_late_file_loaded_still_resumes() {
+        let (mut app, base) = test_app("load-watchdog-late");
+        app.queue = sample_tracks();
+        app.current = Some(0);
+        app.active = true;
+        app.paused = false;
+        app.awaiting_load = true;
+        app.load_deadline = Some(Instant::now() + LOAD_TIMEOUT);
+        // A frame well inside the window must not fire.
+        app.on_frame(Instant::now() + Duration::from_secs(1));
+        assert!(app.awaiting_load && app.mpv_error.is_none());
+        // A late file-loaded resolves the wait normally.
+        app.handle_player_event(PlayerEvent::FileLoaded);
+        assert!(!app.awaiting_load && app.load_deadline.is_none());
+        assert!(app.active && app.mpv_error.is_none());
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn file_ended_error_surfaces_mpv_detail() {
+        let (mut app, base) = test_app("file-ended-detail");
+        app.queue = sample_tracks();
+        app.current = Some(0);
+        app.active = true;
+        app.paused = false;
+        app.awaiting_load = true;
+        app.load_deadline = Some(Instant::now() + LOAD_TIMEOUT);
+        app.handle_player_event(PlayerEvent::FileEnded {
+            reason: "error".into(),
+            detail: Some("loading failed".into()),
+        });
+        // The wait is released and the concrete mpv cause is shown.
+        assert!(!app.awaiting_load && app.load_deadline.is_none());
+        assert!(!app.active && app.paused && app.ended);
+        let toast = app.toast.as_ref().expect("error should toast");
+        assert_eq!(toast.kind, ToastKind::Error);
+        assert!(toast.text.contains("loading failed"));
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn replacing_stop_does_not_cancel_a_pending_load() {
+        let (mut app, base) = test_app("replace-stop");
+        app.queue = sample_tracks();
+        app.current = Some(0);
+        app.active = true;
+        app.paused = false;
+        app.awaiting_load = true;
+        app.load_deadline = Some(Instant::now() + LOAD_TIMEOUT);
+        // mpv ends the *previous* file with reason "stop" when loadfile
+        // replaces it; that must not clear the pending wait.
+        app.handle_player_event(PlayerEvent::FileEnded {
+            reason: "stop".into(),
+            detail: None,
+        });
+        assert!(app.awaiting_load && app.load_deadline.is_some());
         finish(&mut app, base);
     }
 
