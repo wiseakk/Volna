@@ -14,11 +14,11 @@ on:
   # GitHub only indexes a workflow for workflow_dispatch once some event has
   # processed the file; a dispatch-only workflow on a non-default branch is
   # never registered (404 on the dispatch API). The paths-filtered push
-  # trigger fires only when this file itself changes, and the job gate below
-  # turns those runs into skips so real builds stay manual.
+  # trigger registers the workflow and permits source fixes on this trial
+  # release branch to run again; the job gate still skips ordinary parity pushes.
   push:
     branches: [parity/windows-macos, release/parity-trial-4]
-    paths: [.github/workflows/parity.yml]
+    paths: ['.github/workflows/parity.yml', 'src/**', 'Cargo.toml', 'Cargo.lock']
   workflow_dispatch:
 
 permissions:

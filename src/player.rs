@@ -70,14 +70,30 @@ mod windows_pipe {
             }))
         }
 
+        // Win32's last-error value is thread-local and can be overwritten
+        // by any intervening API call. Snapshot it immediately after initiation.
+        // Ok(true) means pending; Ok(false) means completed synchronously.
+        fn started(ok: i32) -> io::Result<bool> {
+            if ok != 0 {
+                return Ok(false);
+            }
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_IO_PENDING) {
+                Ok(true)
+            } else {
+                Err(err)
+            }
+        }
+
         // Even when a write times out, the OS must finish (or acknowledge
         // cancellation) before the operation/borrowed buffer can be dropped.
-        fn complete(&mut self, handle: HANDLE, ok: i32, timeout: Option<u32>) -> io::Result<usize> {
-            if ok == 0 {
-                let err = io::Error::last_os_error();
-                if err.raw_os_error() != Some(ERROR_IO_PENDING) {
-                    return Err(err);
-                }
+        fn complete(
+            &mut self,
+            handle: HANDLE,
+            started: io::Result<bool>,
+            timeout: Option<u32>,
+        ) -> io::Result<usize> {
+            if started? {
                 if let Some(timeout) = timeout {
                     let wait = unsafe { WaitForSingleObject(self.0.event, timeout) };
                     if wait != WAIT_OBJECT_0 {
@@ -244,7 +260,7 @@ mod windows_pipe {
                     &mut pending.0,
                 )
             };
-            match pending.complete(self.handle, ok, None) {
+            match pending.complete(self.handle, PendingIo::started(ok), None) {
                 Err(err)
                     if matches!(
                         err.raw_os_error(),
@@ -273,7 +289,7 @@ mod windows_pipe {
                     &mut pending.0,
                 )
             };
-            pending.complete(self.handle, ok, Some(WRITE_TIMEOUT_MS))
+            pending.complete(self.handle, PendingIo::started(ok), Some(WRITE_TIMEOUT_MS))
         }
 
         fn flush(&mut self) -> io::Result<()> {
@@ -329,14 +345,11 @@ mod windows_pipe {
             let mut server = PipeHandle { handle };
             let mut connect = PendingIo::new().unwrap();
             let ok = unsafe { ConnectNamedPipe(server.handle, &mut connect.0) };
-            assert_eq!(ok, 0);
-            assert_eq!(
-                io::Error::last_os_error().raw_os_error(),
-                Some(ERROR_IO_PENDING)
-            );
+            let connecting = PendingIo::started(ok);
+            assert!(matches!(connecting, Ok(true)));
             let client = PipeHandle::connect(&name).unwrap();
             connect
-                .complete(server.handle, ok, Some(WRITE_TIMEOUT_MS))
+                .complete(server.handle, connecting, Some(WRITE_TIMEOUT_MS))
                 .unwrap();
             let mut writer = client.try_clone().unwrap();
 
@@ -351,8 +364,8 @@ mod windows_pipe {
                     &mut read.0,
                 )
             };
-            let was_pending =
-                read_ok == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_IO_PENDING);
+            let reading = PendingIo::started(read_ok);
+            let was_pending = matches!(reading, Ok(true));
 
             let peer = std::thread::spawn(move || {
                 let mut cmd = [0; 1];
@@ -366,7 +379,11 @@ mod windows_pipe {
                         &mut request.0,
                     )
                 };
-                let received = request.complete(server.handle, ok, Some(WRITE_TIMEOUT_MS))?;
+                let received = request.complete(
+                    server.handle,
+                    PendingIo::started(ok),
+                    Some(WRITE_TIMEOUT_MS),
+                )?;
                 if received != 1 || cmd != *b"Q" {
                     return Err(io::Error::other("unexpected request"));
                 }
@@ -376,7 +393,7 @@ mod windows_pipe {
             // Do not panic while a request still owns the stack buffer:
             // always complete or cancel the pending read first.
             let wrote = writer.write_all(b"Q");
-            let received = read.complete(client.handle, read_ok, Some(WRITE_TIMEOUT_MS));
+            let received = read.complete(client.handle, reading, Some(WRITE_TIMEOUT_MS));
             let peer_result = peer.join().unwrap();
             assert!(was_pending, "read must precede the command");
             wrote.unwrap();
