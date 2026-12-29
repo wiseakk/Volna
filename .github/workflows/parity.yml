@@ -216,8 +216,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ffmpeg-prefix
-          key: ffmpeg-8.1.4-static-x86_64-mac11-v1
-          restore-keys: ffmpeg-8.1.4-static-
+          key: ffmpeg-8.1.4-static-x86_64-mac11-v2-canonical-prefix
       - name: Download and build static ffmpeg (macOS)
         if: matrix.os == 'macos-15-intel' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
         run: |
@@ -238,9 +237,12 @@ jobs:
             ffmpeg.tar.xz \
             8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
           tar xJf ffmpeg.tar.xz
+          # Cache only the installed prefix, not the source directory. Use a
+          # canonical workspace path: ffmpeg-8.1.4/../ breaks on cache hits.
+          FFMPEG_PREFIX="$PWD/ffmpeg-prefix"
           cd ffmpeg-8.1.4
           export MACOSX_DEPLOYMENT_TARGET=11.0
-          ./configure --prefix="$PWD/../ffmpeg-prefix" \
+          ./configure --prefix="$FFMPEG_PREFIX" \
             --disable-shared --enable-static --enable-gpl --enable-version3 \
             --disable-doc --pkg-config-flags=--static \
             --extra-cflags="-mmacosx-version-min=11.0" \
@@ -248,6 +250,17 @@ jobs:
             --arch=x86_64
           make -j"$(sysctl -n hw.ncpu)"
           make install
+      - name: Verify static FFmpeg prefix (macOS)
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          set -euo pipefail
+          export PKG_CONFIG_PATH="$PWD/ffmpeg-prefix/lib/pkgconfig"
+          for lib in libavutil libavcodec libavformat libavfilter libavdevice libswresample libswscale; do
+            test "$(pkg-config --variable=prefix "$lib")" = "$PWD/ffmpeg-prefix"
+            test -f "$PWD/ffmpeg-prefix/lib/$lib.a"
+          done
+          # Exercise the actual compiler include lookup independently of mpv.
+          printf '#include <libavutil/channel_layout.h>\n#include <libavcodec/avcodec.h>\n' | cc $(pkg-config --cflags libavutil libavcodec) -x c -fsyntax-only -
       - name: Build libplacebo and libass chain (macOS)
         if: matrix.os == 'macos-15-intel'
         run: |
