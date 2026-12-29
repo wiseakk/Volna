@@ -239,9 +239,23 @@ impl Library {
                 .to_lowercase()
             })
             .collect();
+        let album_search = Self::album_search_keys(&albums, &tracks);
+        let artist_search = artists.iter().map(|a| a.name.to_lowercase()).collect();
+
+        Self {
+            tracks,
+            albums,
+            artists,
+            track_search,
+            album_search,
+            artist_search,
+        }
+    }
+
+    fn album_search_keys(albums: &[AlbumGroup], tracks: &[Track]) -> Vec<String> {
         // Album rows also carry the genres of their tracks, so typing a genre
         // into the search filters the Albums list too.
-        let album_search = albums
+        albums
             .iter()
             .map(|a| {
                 let mut hay = format!("{}\n{}", a.title, a.artist);
@@ -254,17 +268,7 @@ impl Library {
                 hay
             })
             .map(|hay| hay.to_lowercase())
-            .collect();
-        let artist_search = artists.iter().map(|a| a.name.to_lowercase()).collect();
-
-        Self {
-            tracks,
-            albums,
-            artists,
-            track_search,
-            album_search,
-            artist_search,
-        }
+            .collect()
     }
 
     /// Re-orders the album rows by the requested key; the track order inside
@@ -291,6 +295,8 @@ impl Library {
             let ordering = primary(a, b).then_with(|| a.key.cmp(&b.key));
             if desc { ordering.reverse() } else { ordering }
         });
+        // Search results are row indices, so they must follow the new order.
+        self.album_search = Self::album_search_keys(&self.albums, &self.tracks);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1094,6 +1100,47 @@ mod tests {
         // Sorting rows never reorders the tracks inside an album.
         let alpha = lib.find_album(&album_key("Ann", "Alpha")).unwrap();
         assert_eq!(lib.albums[alpha].tracks.len(), 2);
+    }
+
+    #[test]
+    fn album_search_follows_every_sort_order() {
+        let mut zebra = track("1", "Zed", "Zebra", "Z1", 1);
+        zebra.year = Some(1999);
+        zebra.genre = Some("Jazz".into());
+        zebra.duration = 60.0;
+        let mut alpha = track("2", "Ann", "Alpha", "A1", 1);
+        alpha.year = Some(2005);
+        alpha.genre = Some("Rock".into());
+        alpha.duration = 120.0;
+        let mut alpha_second = track("3", "Ann", "Alpha", "A2", 2);
+        alpha_second.year = Some(2005);
+        let mut lib = Library::new(vec![zebra, alpha, alpha_second]);
+
+        for sort in [
+            AlbumSortKey::Album,
+            AlbumSortKey::Artist,
+            AlbumSortKey::Year,
+            AlbumSortKey::Tracks,
+            AlbumSortKey::Duration,
+        ] {
+            for desc in [false, true] {
+                lib.sort_albums(sort, desc);
+                for (query, expected) in [
+                    ("zebra", "Zebra"),
+                    ("alpha", "Alpha"),
+                    ("zed", "Zebra"),
+                    ("rock", "Alpha"),
+                    ("jazz", "Zebra"),
+                ] {
+                    let rows = lib.filter_albums(query);
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(
+                        lib.albums[rows[0]].title, expected,
+                        "{sort:?}, desc={desc}, query={query}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
