@@ -5,7 +5,7 @@
 //! are metadata-validated and negative results are cached so repeated tracks
 //! never hammer the API.
 
-use crate::model::{Track, TrackSource, UNKNOWN_ALBUM, match_text};
+use crate::model::{Track, TrackSource, UNKNOWN_ALBUM, match_text, normalize_match_text};
 use crate::online::{self, http_get_text, url_encode};
 use lofty::config::ParseOptions;
 use lofty::file::TaggedFileExt;
@@ -410,16 +410,6 @@ pub fn lyrics_from_lrclib(track: &Track, value: &serde_json::Value) -> Option<Ly
     {
         return None;
     }
-    // Album match: reject candidates that clearly belong to another release
-    // when both sides have an album name.
-    if track.album != UNKNOWN_ALBUM
-        && !track.album.trim().is_empty()
-        && let Some(album) = value.get("albumName").and_then(|v| v.as_str())
-        && !album.trim().is_empty()
-        && !match_text(&track.album, album)
-    {
-        return None;
-    }
     let synced_text = value
         .get("syncedLyrics")
         .and_then(|v| v.as_str())
@@ -438,6 +428,28 @@ pub fn lyrics_from_lrclib(track: &Track, value: &serde_json::Value) -> Option<Ly
         let text = plain_text?;
         parse_lyrics_text(text)?
     };
+    let other_album = track.album != UNKNOWN_ALBUM
+        && !track.album.trim().is_empty()
+        && value["albumName"].as_str().is_some_and(|a| {
+            !a.trim().is_empty() && normalize_match_text(a) != normalize_match_text(&track.album)
+        });
+    if synced {
+        // Never attach timers from a live/remix/cover just because its title
+        // contains the requested title. Different releases require both an
+        // exact artist/title and independently close recording lengths.
+        if normalize_match_text(track_name) != normalize_match_text(&track.title)
+            || !(normalize_match_text(artist_name) == normalize_match_text(&track.artist)
+                || track
+                    .album_artist
+                    .as_deref()
+                    .is_some_and(|a| normalize_match_text(a) == normalize_match_text(artist_name)))
+            || (other_album && !duration_gap(track, value).is_some_and(|d| d <= 2.0))
+        {
+            return None;
+        }
+    } else if other_album {
+        return None;
+    }
     Some(Lyrics {
         track_id: track.id.clone(),
         lines,
@@ -481,15 +493,24 @@ fn has_lrclib_identity(value: &serde_json::Value) -> bool {
         && value.get("artistName").and_then(|v| v.as_str()).is_some()
 }
 
+fn duration_gap(track: &Track, value: &serde_json::Value) -> Option<f64> {
+    let candidate = value["duration"].as_f64()?;
+    (track.duration > 0.0 && candidate > 0.0).then(|| (track.duration - candidate).abs())
+}
+
 fn fetch_lrclib_with(
     track: &Track,
     mut get: impl FnMut(&str) -> Result<String, String>,
 ) -> Result<Option<Lyrics>, String> {
+    let mut exact_plain = None;
     let get_error = match get(&lrclib_get_url(track)) {
         Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(value) if has_lrclib_identity(&value) => {
                 if let Some(lyrics) = lyrics_from_lrclib(track, &value) {
-                    return Ok(Some(lyrics));
+                    if lyrics.synced {
+                        return Ok(Some(lyrics));
+                    }
+                    exact_plain = Some(lyrics);
                 }
                 None
             }
@@ -499,50 +520,53 @@ fn fetch_lrclib_with(
         Err(err) => Some(err),
     };
 
-    let text = get(&lrclib_search_url(track))?;
-    let values: Vec<serde_json::Value> =
-        serde_json::from_str(&text).map_err(|_| "invalid LRCLIB search response".to_string())?;
-    if values.iter().any(|value| !has_lrclib_identity(value)) {
-        return Err("invalid LRCLIB search result".into());
-    }
-    let mut best: Option<(u8, Lyrics)> = None;
-    for value in &values {
-        let Some(lyrics) = lyrics_from_lrclib(track, value) else {
-            continue;
-        };
-        let mut score = 0u8;
-        if lyrics.synced {
-            score += 2;
+    let search = get(&lrclib_search_url(track)).and_then(|text| {
+        let values: Vec<serde_json::Value> = serde_json::from_str(&text)
+            .map_err(|_| "invalid LRCLIB search response".to_string())?;
+        let mut malformed = false;
+        let mut best = None;
+        for value in &values {
+            if !has_lrclib_identity(value) {
+                malformed = true;
+                continue;
+            }
+            let Some(lyrics) = lyrics_from_lrclib(track, value) else {
+                continue;
+            };
+            let album = value["albumName"].as_str().is_some_and(|a| {
+                !a.trim().is_empty()
+                    && normalize_match_text(a) == normalize_match_text(&track.album)
+            });
+            let gap = duration_gap(track, value).unwrap_or(f64::INFINITY);
+            let rank = (lyrics.synced, album, -gap);
+            if best.as_ref().is_none_or(|(old, _)| rank > *old) {
+                best = Some((rank, lyrics));
+            }
         }
-        if value
-            .get("albumName")
-            .and_then(|v| v.as_str())
-            .is_some_and(|album| match_text(&track.album, album))
-        {
-            score += 3;
+        if malformed && best.is_none() {
+            return Err("invalid LRCLIB search result".into());
         }
-        if value
-            .get("duration")
-            .and_then(|v| v.as_f64())
-            .is_some_and(|d| (d - track.duration).abs() < 1.5)
-        {
-            score += 2;
-        }
-        if best.as_ref().is_none_or(|(s, _)| score > *s) {
-            best = Some((score, lyrics));
-        }
-    }
-    match (best, get_error) {
-        (Some((_, lyrics)), _) => Ok(Some(lyrics)),
-        // Search can recover a match after a failed exact lookup, but an
-        // empty search does not turn a transient failure into a durable miss.
-        (None, Some(err)) => Err(err),
-        (None, None) => Ok(None),
+        Ok(best.map(|(_, lyrics)| lyrics))
+    });
+    match search {
+        Ok(Some(lyrics)) if lyrics.synced => Ok(Some(lyrics)),
+        _ if exact_plain.is_some() => Ok(exact_plain),
+        Ok(None) if get_error.is_some() => Err(get_error.unwrap()),
+        other => other,
     }
 }
 
 /// Synchronous loader used by the background worker and tests.
 pub fn load_lyrics(track: &Track, cache_dir: &Path, online_enabled: bool) -> LyricLoad {
+    load_lyrics_with(track, cache_dir, online_enabled, fetch_lrclib)
+}
+
+fn load_lyrics_with(
+    track: &Track,
+    cache_dir: &Path,
+    online_enabled: bool,
+    lookup: impl FnOnce(&Track) -> Result<Option<Lyrics>, String>,
+) -> LyricLoad {
     // 1. Local LRC or plain-text sidecar.
     if let Some((lines, synced)) = find_sidecar(track, &["lrc", "txt"]) {
         return LyricLoad::Found(Lyrics {
@@ -561,22 +585,31 @@ pub fn load_lyrics(track: &Track, cache_dir: &Path, online_enabled: bool) -> Lyr
             source: LyricsSource::Embedded,
         });
     }
-    // 3. Local cache.
-    if let Some(lyrics) = parse_cached(track, &cache_file(cache_dir, track)) {
-        return LyricLoad::Found(lyrics);
+    // Legacy plain-only positive entries were effectively permanent. Recheck
+    // them on first use and then at most daily; retain usable text offline.
+    let cached = parse_cached(track, &cache_file(cache_dir, track));
+    let checked =
+        lyrics_cache_dir(cache_dir).join(format!("{}.sync-check-v1", lyrics_cache_stem(track)));
+    if !online_enabled
+        || has_negative_cache(cache_dir, track)
+        || cached
+            .as_ref()
+            .is_some_and(|l| l.synced || online::recent_media_miss(&checked))
+    {
+        return cached.map_or(LyricLoad::NotFound, LyricLoad::Found);
     }
-    // Negative cache avoids repeated online misses.
-    if has_negative_cache(cache_dir, track) {
-        return LyricLoad::NotFound;
-    }
-    if !online_enabled {
-        return LyricLoad::NotFound;
-    }
-    // 4. LRCLIB.
-    match fetch_lrclib(track) {
+    let result = lookup(track);
+    match result {
         Ok(Some(lyrics)) => {
             write_positive_cache(cache_dir, track, &lyrics);
+            if !lyrics.synced {
+                let _ = fs::write(checked, b"");
+            }
             LyricLoad::Found(lyrics)
+        }
+        _ if cached.is_some() => {
+            let _ = fs::write(checked, b"");
+            LyricLoad::Found(cached.unwrap())
         }
         Ok(None) => {
             write_negative_cache(cache_dir, track);
@@ -832,6 +865,125 @@ mod tests {
         assert_eq!(lines[0].text, "Verse one");
     }
 
+    #[test]
+    fn synced_search_uses_best_same_recording_after_plain_exact_hit() {
+        let track = test_track("Unit Artist", "Unit Album", "Unit Track");
+        let exact = serde_json::json!({"artistName":"Unit Artist","albumName":"Unit Album",
+            "trackName":"Unit Track","duration":200.0,"plainLyrics":"Plain fixture"});
+        let make = |name, album, duration, timed| {
+            serde_json::json!({
+            "artistName":"Unit Artist","trackName":name,"albumName":album,
+            "duration":duration,"syncedLyrics":timed})
+        };
+        let results = serde_json::json!([
+            exact,
+            make(
+                "Unit Track Live",
+                "Unit Album",
+                200.0,
+                "[00:20]Live fixture"
+            ),
+            make(
+                "Unit Track",
+                "Compilation",
+                199.0,
+                "[00:09]Earlier candidate"
+            ),
+            make("Unit Track", "Compilation", 200.3, "[00:03]Best fixture"),
+            make("Unit Track", "Other", 211.0, "[00:02]Wrong duration")
+        ]);
+        let mut responses = [Ok(exact.to_string()), Ok(results.to_string())].into_iter();
+        let found = fetch_lrclib_with(&track, |_| responses.next().unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(found.synced);
+        assert_eq!(found.lines[0].text, "Best fixture");
+        assert_eq!(responses.len(), 0);
+    }
+
+    #[test]
+    fn synced_search_does_not_discard_exact_plain_on_failure() {
+        let track = test_track("Unit Artist", "Unit Album", "Unit Track");
+        let exact = serde_json::json!({"artistName":"Unit Artist","albumName":"Unit Album",
+            "trackName":"Unit Track","plainLyrics":"Original fixture"});
+        for other in [
+            Err("timeout".to_string()),
+            Ok("not json".into()),
+            Ok("[]".into()),
+        ] {
+            let mut replies = [Ok(exact.to_string()), other].into_iter();
+            let found = fetch_lrclib_with(&track, |_| replies.next().unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(found.lines[0].text, "Original fixture");
+            assert!(!found.synced);
+            assert_eq!(replies.len(), 0);
+        }
+    }
+
+    #[test]
+    fn synced_search_rechecks_old_plain_cache_without_hiding_lyrics_offline() {
+        let dir = temp_dir("sync-cache");
+        let track = test_track("Unit Artist", "Unit Album", "Unit Track");
+        let plain = Lyrics {
+            track_id: track.id.clone(),
+            lines: vec![LyricLine {
+                time: None,
+                text: "Original fixture".into(),
+            }],
+            synced: false,
+            source: LyricsSource::Lrclib,
+        };
+        write_positive_cache(&dir, &track, &plain);
+        let never =
+            |_: &Track| -> Result<Option<Lyrics>, String> { panic!("unexpected network access") };
+        assert_eq!(
+            load_lyrics_with(&track, &dir, false, never),
+            LyricLoad::Found(plain.clone())
+        );
+        assert_eq!(
+            load_lyrics_with(&track, &dir, true, |_| Err("offline".into())),
+            LyricLoad::Found(plain.clone())
+        );
+        assert_eq!(
+            load_lyrics_with(&track, &dir, true, never),
+            LyricLoad::Found(plain.clone())
+        );
+        let other_dir = temp_dir("sync-upgrade");
+        write_positive_cache(&other_dir, &track, &plain);
+        let mut timed = plain;
+        timed.synced = true;
+        timed.lines[0].time = Some(2.0);
+        assert_eq!(
+            load_lyrics_with(&track, &other_dir, true, |_| Ok(Some(timed.clone()))),
+            LyricLoad::Found(timed.clone())
+        );
+        assert_eq!(
+            load_lyrics_with(&track, &other_dir, false, never),
+            LyricLoad::Found(timed)
+        );
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(other_dir).unwrap();
+    }
+
+    #[test]
+    fn synced_search_requires_recording_evidence_for_other_album() {
+        let mut track = test_track("Unit Artist", "Unit Album", "Unit Track");
+        track.album_artist = Some("Unit Ensemble".into());
+        let mut candidate = serde_json::json!({"artistName":"Unit Ensemble", "albumName":"Reissue",
+            "trackName":"Unit Track", "duration":201.9, "syncedLyrics":"[00:02.00]Test phrase"});
+        assert!(lyrics_from_lrclib(&track, &candidate).unwrap().synced);
+        candidate["duration"] = serde_json::json!(203);
+        assert!(lyrics_from_lrclib(&track, &candidate).is_none());
+        candidate["duration"] = serde_json::Value::Null;
+        assert!(lyrics_from_lrclib(&track, &candidate).is_none());
+        candidate["duration"] = serde_json::json!(200);
+        candidate["artistName"] = serde_json::json!("Unit Artists Orchestra");
+        assert!(lyrics_from_lrclib(&track, &candidate).is_none());
+        candidate["artistName"] = serde_json::json!("Unit Artist");
+        candidate["trackName"] = serde_json::json!("Unit Track Demo");
+        assert!(lyrics_from_lrclib(&track, &candidate).is_none());
+    }
     #[test]
     fn validates_lrclib_metadata() {
         let track = test_track("Daft Punk", "Discovery", "One More Time");

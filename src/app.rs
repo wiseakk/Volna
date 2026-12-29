@@ -399,6 +399,7 @@ pub struct HitAreas {
     pub list: Option<Rect>,
     pub(crate) scrollbar: Option<ScrollbarHit>,
     pub(crate) focus_lyrics: Option<FocusLyricHits>,
+    pub(crate) focus_plain_area: Option<Rect>,
     pub progress_bar: Option<Rect>,
     pub volume_bar: Option<Rect>,
     pub play_button: Option<Rect>,
@@ -693,6 +694,7 @@ pub struct App {
     pub focus_mode: bool,
     pub lyrics: LyricsState,
     lyric_seek_anchor: Option<f64>,
+    pub(crate) plain_lyric_offset: usize,
     pub lyrics_track_id: Option<String>,
     pub lyrics_attempted_id: Option<String>,
     pub visualizer_bands: Vec<f32>,
@@ -853,6 +855,7 @@ impl App {
             focus_mode: false,
             lyrics: LyricsState::Idle,
             lyric_seek_anchor: None,
+            plain_lyric_offset: 0,
             lyrics_track_id: None,
             lyrics_attempted_id: None,
             visualizer_bands: Vec::new(),
@@ -3342,6 +3345,30 @@ impl App {
                 }
                 _ => {}
             },
+            kind @ (MouseEventKind::ScrollUp | MouseEventKind::ScrollDown)
+                if self.focus_mode
+                    && self.hits.focus_plain_area.is_some_and(|r| r.contains(pos)) =>
+            {
+                if let (Some(area), LyricsState::Found(lyrics)) =
+                    (self.hits.focus_plain_area, &self.lyrics)
+                    && !lyrics.synced
+                    && self
+                        .active_track()
+                        .is_some_and(|track| track.id == lyrics.track_id)
+                {
+                    let max = lyrics
+                        .lines
+                        .len()
+                        .saturating_sub(usize::from(area.height.saturating_sub(1)));
+                    let offset = self.plain_lyric_offset.min(max);
+                    self.plain_lyric_offset = if kind == MouseEventKind::ScrollUp {
+                        offset.saturating_sub(3)
+                    } else {
+                        offset.saturating_add(3).min(max)
+                    };
+                    self.redraw_requested |= offset != self.plain_lyric_offset;
+                }
+            }
             MouseEventKind::ScrollDown if rect_contains(self.hits.list, pos) => {
                 self.move_selection(3);
             }
@@ -5587,6 +5614,8 @@ impl App {
         if self.lyrics_track_id.as_deref() != active_id {
             self.lyrics_track_id = active_id.map(str::to_owned);
             self.lyrics = LyricsState::Idle;
+            self.plain_lyric_offset = 0;
+            self.hits.focus_plain_area = None;
             self.lyrics_attempted_id = None;
         }
         if !self.focus_mode {
@@ -5615,6 +5644,8 @@ impl App {
             return;
         }
         self.hits.focus_lyrics = None;
+        self.hits.focus_plain_area = None;
+        self.plain_lyric_offset = 0;
         self.lyrics = match event.result {
             LyricLoad::Found(lyrics) => LyricsState::Found(lyrics),
             LyricLoad::NotFound => LyricsState::NotFound,

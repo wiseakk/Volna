@@ -3472,6 +3472,9 @@ fn draw_focus(buf: &mut Buffer, layout: &Layout, app: &mut App) {
     let regions = layout.focus_regions(app.config.visualizer_mode);
     draw_focus_metadata(buf, regions.metadata, app, app.active_track());
     app.hits.focus_lyrics = draw_focus_lyrics(buf, regions.lyrics, app);
+    app.hits.focus_plain_area =
+        matches!(&app.lyrics, LyricsState::Found(l) if !l.synced && !l.lines.is_empty())
+            .then_some(regions.lyrics.intersection(buf.area));
     if let Some(vis) = regions.visualizer {
         draw_visualizer(buf, vis, app);
     }
@@ -3647,12 +3650,34 @@ fn draw_focus_lyrics(buf: &mut Buffer, area: Rect, app: &App) -> Option<FocusLyr
     let w = area.width;
     let bottom = area.bottom();
     let mut y = area.y;
-    put(buf, x, y, w, "LYRICS", fg_bold(theme.muted));
     if let LyricsState::Found(lyrics) = &app.lyrics {
+        let compact = if lyrics.synced { "SYNCED" } else { "PLAIN" };
+        let full = if lyrics.synced {
+            "LYRICS · SYNCED"
+        } else {
+            "LYRICS · UNSYNCED"
+        };
+        let header = if display_width(full) <= usize::from(w) {
+            full
+        } else {
+            compact
+        };
+        put(buf, x, y, w, header, fg_bold(theme.muted));
         let source = lyrics.source.label();
-        if w >= 26 {
-            put_right(buf, x, y, w, source, fg_only(theme.muted));
+        let scroll_hint = !lyrics.synced && lyrics.lines.len() > usize::from(area.height - 1);
+        let suffix = if scroll_hint {
+            format!("scroll ↕ · {source}")
+        } else {
+            source.to_owned()
+        };
+        for label in [suffix.as_str(), source] {
+            if display_width(header) + 2 + display_width(label) <= usize::from(w) {
+                put_right(buf, x, y, w, label, fg_only(theme.muted));
+                break;
+            }
         }
+    } else {
+        put(buf, x, y, w, "LYRICS", fg_bold(theme.muted));
     }
     y += 1;
     let rows = (bottom - y) as usize;
@@ -3702,11 +3727,9 @@ fn draw_focus_lyrics(buf: &mut Buffer, area: Rect, app: &App) -> Option<FocusLyr
                         .min(lines.len().saturating_sub(rows)),
                     None => 0,
                 }
-            } else if lines.len() > rows && app.duration > 0.0 {
-                let frac = (app.position / app.duration).clamp(0.0, 1.0);
-                ((frac * (lines.len() - rows) as f64).round() as usize).min(lines.len() - rows)
             } else {
-                0
+                // Plain lyrics have no timing. Never infer a line from playback percentage.
+                app.plain_lyric_offset.min(lines.len().saturating_sub(rows))
             };
             let clickable = lyrics.synced
                 && app
@@ -3718,7 +3741,8 @@ fn draw_focus_lyrics(buf: &mut Buffer, area: Rect, app: &App) -> Option<FocusLyr
                 let is_active = active == Some(idx);
                 let style = if is_active {
                     Style::default()
-                        .fg(theme.accent)
+                        .fg(theme.on_accent)
+                        .bg(theme.accent)
                         .add_modifier(Modifier::BOLD)
                 } else if active.is_some_and(|a| idx < a) {
                     fg_only(theme.muted)
@@ -3732,6 +3756,9 @@ fn draw_focus_lyrics(buf: &mut Buffer, area: Rect, app: &App) -> Option<FocusLyr
                     format!("  {trimmed}")
                 };
                 let row_y = y + row as u16;
+                if is_active {
+                    fill_rect(buf, Rect::new(x, row_y, w, 1), style);
+                }
                 let shown = truncate(&text, usize::from(w));
                 let (end_x, _) = buf.set_stringn(x, row_y, shown, usize::from(w), style);
                 // Exclude the blank two-column indent on inactive rows and
@@ -6642,6 +6669,69 @@ mod tests {
                 Some((display_width(&row[..byte]) as u16, y as u16))
             })
             .expect("marker must be in the actual frame")
+    }
+
+    #[test]
+    fn focus_lyrics_plain_stays_put_until_scrolled_and_timed_follows_the_clock() {
+        use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
+        let (mut app, base) = test_app("focus-lyrics-timing");
+        let song = track("current", "Artist", "Album", "Title", None, None);
+        let id = song.id.clone();
+        app.queue = vec![song];
+        app.current = Some(0);
+        app.active = true;
+        app.focus_mode = true;
+        app.duration = 90.0;
+        app.position = 50.0;
+        let mut lyrics = Lyrics {
+            track_id: id,
+            lines: (0..70)
+                .map(|i| LyricLine {
+                    time: None,
+                    text: format!("Fixture{i:02}"),
+                })
+                .collect(),
+            synced: false,
+            source: LyricsSource::Lrclib,
+        };
+        app.lyrics = LyricsState::Found(lyrics.clone());
+        let screen = render(&mut app, 120, 26);
+        assert!(
+            screen.contains("UNSYNCED"),
+            "plain and synced must be distinguishable"
+        );
+        let (x, y) = screen_marker(&screen, "Fixture00");
+        assert!(!screen.contains("▸ Fixture"));
+        app.handle_event(AppEvent::Input(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        })));
+        app.position = 3.0;
+        let screen = render(&mut app, 120, 26);
+        assert!(!screen.contains("Fixture00"));
+        assert!(screen.contains("Fixture03"));
+        lyrics.synced = true;
+        for (i, l) in lyrics.lines.iter_mut().enumerate() {
+            l.time = Some(i as f64);
+        }
+        app.lyrics = LyricsState::Found(lyrics);
+        for i in [3, 43, 7] {
+            app.position = f64::from(i);
+            let screen = render(&mut app, 120, 26);
+            assert!(screen.contains("SYNCED") && !screen.contains("UNSYNCED"));
+            let marker = format!("▸ Fixture{i:02}");
+            let (x, y) = screen_marker(&screen, &marker);
+            let buf = render_buffer(&mut app, 120, 26);
+            assert_eq!(buf[(x, y)].bg, app.theme.accent);
+            assert_eq!(
+                buf[(x + 16, y)].bg,
+                app.theme.accent,
+                "entire active row should stand out"
+            );
+        }
+        finish(&mut app, base);
     }
 
     #[test]
