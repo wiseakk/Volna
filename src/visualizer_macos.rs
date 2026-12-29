@@ -42,8 +42,7 @@ type Sel = *const c_void;
 // Property selectors and dictionary keys (AudioHardware.h), duplicated as
 // raw values so the module stays free of any CoreAudio crate dependency.
 const K_AUDIO_OBJECT_SYSTEM_OBJECT: AudioObjectID = 1;
-const K_AUDIO_HARDWARE_PROPERTY_DEFAULT_OUTPUT_DEVICE: u32 = 0x644f_7574;
-const K_AUDIO_DEVICE_PROPERTY_DEVICE_UID: u32 = 0x7569_6420;
+const TRANSLATE_PID_TO_PROCESS_OBJECT: u32 = u32::from_be_bytes(*b"id2p");
 const K_AUDIO_TAP_PROPERTY_UID: u32 = 0x7475_6964;
 const K_AUDIO_TAP_PROPERTY_FORMAT: u32 = 0x7466_6d74;
 const K_AUDIO_OBJECT_PROPERTY_SCOPE_GLOBAL: u32 = 0x676c_6f62;
@@ -175,7 +174,8 @@ impl MonoRing {
 /// register-passed, so the BOOL/NSInteger widths only matter for the value.
 type MsgSend0 = unsafe fn(Class, Sel) -> *mut c_void;
 type MsgSend1 = unsafe fn(*mut c_void, Sel, *mut c_void);
-type MsgSendInit = unsafe fn(*mut c_void, Sel, *mut c_void, *mut c_void, i64) -> *mut c_void;
+type MsgSendInit = unsafe extern "C" fn(*mut c_void, Sel, *mut c_void) -> *mut c_void;
+type MsgNumber = unsafe extern "C" fn(Class, Sel, u32) -> *mut c_void;
 type MsgSendMute = unsafe fn(*mut c_void, Sel, i64);
 type MsgSendBool = unsafe fn(*mut c_void, Sel, i32);
 type MsgSendVoid = unsafe fn(*mut c_void, Sel);
@@ -193,7 +193,7 @@ struct CoreAudioApi {
     msg_set_name: MsgSend1,
     msg_set_bool: MsgSendBool,
     msg_release: MsgSendVoid,
-    msg_array: MsgSend0,
+    msg_number: MsgNumber,
     // CoreFoundation
     cf_string_create: unsafe fn(*mut c_void, *const c_char, u32) -> *mut c_void,
     cf_dict_create: unsafe fn(
@@ -299,7 +299,7 @@ fn load_api() -> Option<CoreAudioApi> {
         msg_set_name: fnp!(libobjc, b"objc_msgSend\0", MsgSend1),
         msg_set_bool: fnp!(libobjc, b"objc_msgSend\0", MsgSendBool),
         msg_release: fnp!(libobjc, b"objc_msgSend\0", MsgSendVoid),
-        msg_array: fnp!(libobjc, b"objc_msgSend\0", MsgSend0),
+        msg_number: fnp!(libobjc, b"objc_msgSend\0", MsgNumber),
         cf_string_create: fnp!(
             corefoundation,
             b"CFStringCreateWithCString\0",
@@ -508,11 +508,11 @@ unsafe impl Send for CaptureSetup {}
 /// UID → process tap → private aggregate device → IOProc → start. Every
 /// failure path unwinds the resources created so far and returns `None`, so
 /// the visualiser stays idle and playback is unaffected.
-fn setup() -> Option<CaptureSetup> {
+fn setup(pid: u32) -> Option<CaptureSetup> {
+    let pid = i32::try_from(pid).ok().filter(|p| *p > 0)?;
     let api = load_api()?;
     // Resources tracked so any failure can unwind cleanly; on success they are
     // copied into the returned [`CaptureSetup`] (all fields are `Copy`).
-    let mut uid_cf: *mut c_void = ptr::null_mut();
     let mut tap_desc: *mut c_void = ptr::null_mut();
     let mut tap_id: AudioObjectID = 0;
     let mut tap_uid_cf: *mut c_void = ptr::null_mut();
@@ -533,7 +533,6 @@ fn setup() -> Option<CaptureSetup> {
             unsafe {
                 cleanup(
                     &api,
-                    &mut uid_cf,
                     &mut tap_desc,
                     &mut tap_id,
                     &mut tap_uid_cf,
@@ -550,69 +549,49 @@ fn setup() -> Option<CaptureSetup> {
         };
     }
 
-    // 1. Default output device id.
-    let mut device_id: AudioObjectID = 0;
-    let mut size = mem::size_of::<AudioObjectID>() as u32;
+    // A CoreAudio process object is not a Unix PID. Never create an empty
+    // tap or use the system output if this exact child cannot be resolved.
+    let mut process_id: AudioObjectID = 0;
     let addr = AudioObjectPropertyAddress {
-        m_selector: K_AUDIO_HARDWARE_PROPERTY_DEFAULT_OUTPUT_DEVICE,
+        m_selector: TRANSLATE_PID_TO_PROCESS_OBJECT,
         m_scope: K_AUDIO_OBJECT_PROPERTY_SCOPE_GLOBAL,
         m_element: K_AUDIO_OBJECT_PROPERTY_ELEMENT_MAIN,
     };
+    let mut size = mem::size_of_val(&process_id) as u32;
     let status = unsafe {
         (api.get_property_data)(
             K_AUDIO_OBJECT_SYSTEM_OBJECT,
             &addr,
-            0,
-            ptr::null(),
+            mem::size_of_val(&pid) as u32,
+            (&raw const pid).cast(),
             &mut size,
-            &mut device_id as *mut AudioObjectID as *mut c_void,
+            (&raw mut process_id).cast(),
         )
     };
-    if status != 0 || device_id == 0 {
+    if status != 0 || process_id == 0 || size != 4 {
         bail!();
     }
-
-    // 2. Device UID as a CFString (create rule, +1). Toll-free bridged to
-    //    NSString, so it can be handed straight to the tap initialiser.
-    let mut size = mem::size_of::<*mut c_void>() as u32;
-    let addr = AudioObjectPropertyAddress {
-        m_selector: K_AUDIO_DEVICE_PROPERTY_DEVICE_UID,
-        m_scope: K_AUDIO_OBJECT_PROPERTY_SCOPE_GLOBAL,
-        m_element: K_AUDIO_OBJECT_PROPERTY_ELEMENT_MAIN,
-    };
-    let status = unsafe {
-        (api.get_property_data)(
-            device_id,
-            &addr,
-            0,
-            ptr::null(),
-            &mut size,
-            &mut uid_cf as *mut *mut c_void as *mut c_void,
-        )
-    };
-    if status != 0 || uid_cf.is_null() {
-        bail!();
-    }
-
-    // 3. CATapDescription over an empty process list (capture everything on
-    //    the device), stream 0.
     let cat_class = unsafe { (api.look_up_class)(cstr(b"CATapDescription\0")) };
-    if cat_class.is_null() {
+    let number_cls = unsafe { (api.look_up_class)(cstr(b"NSNumber\0")) };
+    let array_cls = unsafe { (api.look_up_class)(cstr(b"NSArray\0")) };
+    if cat_class.is_null() || number_cls.is_null() || array_cls.is_null() {
         bail!();
     }
-    let sel_alloc = unsafe { (api.sel_register_name)(cstr(b"alloc\0")) };
-    let sel_init =
-        unsafe { (api.sel_register_name)(cstr(b"initWithProcesses:andDeviceUID:withStream:\0")) };
-    let ns_array_class = unsafe { (api.look_up_class)(cstr(b"NSArray\0")) };
-    let sel_array = unsafe { (api.sel_register_name)(cstr(b"array\0")) };
-    let processes = unsafe { (api.msg_array)(ns_array_class, sel_array) };
+    let sel = |s: &[u8]| unsafe { (api.sel_register_name)(cstr(s)) };
+    let number =
+        unsafe { (api.msg_number)(number_cls, sel(b"numberWithUnsignedInt:\0"), process_id) };
+    if number.is_null() {
+        bail!();
+    }
+    let processes = unsafe { (api.msg_init)(array_cls, sel(b"arrayWithObject:\0"), number) };
+    if processes.is_null() {
+        bail!();
+    }
     let tap_desc_raw = unsafe {
         (api.msg_init)(
-            (api.msg_alloc)(cat_class, sel_alloc),
-            sel_init,
+            (api.msg_alloc)(cat_class, sel(b"alloc\0")),
+            sel(b"initStereoMixdownOfProcesses:\0"),
             processes,
-            uid_cf,
-            0,
         )
     };
     if tap_desc_raw.is_null() {
@@ -621,8 +600,7 @@ fn setup() -> Option<CaptureSetup> {
     tap_desc = tap_desc_raw;
 
     // 4. Configure the tap: unmuted (captured audio still reaches the
-    //    speakers), named, private, exclusive (the empty process list means
-    //    "include everything").
+    //    speakers), named, private and inclusive (only the specified mpv).
     let sel_set_mute = unsafe { (api.sel_register_name)(cstr(b"setMuteBehavior:\0")) };
     unsafe { (api.msg_set_mute)(tap_desc, sel_set_mute, 0) }; // CATapUnmuted = 0
     let sel_set_name = unsafe { (api.sel_register_name)(cstr(b"setName:\0")) };
@@ -634,7 +612,7 @@ fn setup() -> Option<CaptureSetup> {
     let sel_set_private = unsafe { (api.sel_register_name)(cstr(b"setPrivate:\0")) };
     unsafe { (api.msg_set_bool)(tap_desc, sel_set_private, 1) };
     let sel_set_exclusive = unsafe { (api.sel_register_name)(cstr(b"setExclusive:\0")) };
-    unsafe { (api.msg_set_bool)(tap_desc, sel_set_exclusive, 1) };
+    unsafe { (api.msg_set_bool)(tap_desc, sel_set_exclusive, 0) };
 
     // 5. Create the tap object; the description is spent once the tap exists.
     let status = unsafe { (api.create_process_tap)(tap_desc as *const c_void, &mut tap_id) };
@@ -830,7 +808,6 @@ fn setup() -> Option<CaptureSetup> {
         unsafe {
             cleanup(
                 &api,
-                &mut uid_cf,
                 &mut tap_desc,
                 &mut tap_id,
                 &mut tap_uid_cf,
@@ -890,7 +867,6 @@ fn setup() -> Option<CaptureSetup> {
 #[allow(clippy::too_many_arguments)]
 unsafe fn cleanup(
     api: &CoreAudioApi,
-    uid_cf: &mut *mut c_void,
     tap_desc: &mut *mut c_void,
     tap_id: &mut AudioObjectID,
     tap_uid_cf: &mut *mut c_void,
@@ -944,10 +920,6 @@ unsafe fn cleanup(
             let sel_release = (api.sel_register_name)(cstr(b"release\0"));
             (api.msg_release)(*tap_desc, sel_release);
             *tap_desc = ptr::null_mut();
-        }
-        if !uid_cf.is_null() {
-            (api.cf_release)(*uid_cf);
-            *uid_cf = ptr::null_mut();
         }
     }
 }
@@ -1053,9 +1025,10 @@ fn run_capture(
 /// way. The setup is synchronous so `None` means "capture unavailable" and
 /// the app can toast once.
 pub fn spawn_capture(
+    pid: u32,
     on_bands: impl Fn(Vec<f32>, Instant) + Send + 'static,
 ) -> Option<VisualizerHandle> {
-    let setup = setup()?;
+    let setup = setup(pid)?;
     let stop = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop);
     let join: JoinHandle<()> = thread::Builder::new()

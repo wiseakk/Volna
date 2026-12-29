@@ -1,6 +1,6 @@
 # Trial parity builds: one self-contained archive per platform, launched by a
 # single double-click entry point (volna-launch.exe on Windows, Volna.app on
-# macOS, install.sh on Linux). Triggered manually only; the tagged release
+# macOS, install.sh on Linux). This trial branch also builds on its push; tagged release
 # pipeline in release.yml stays untouched.
 #
 # Every downloaded third-party binary is digest-pinned. The macOS mpv is
@@ -17,7 +17,7 @@ on:
   # trigger fires only when this file itself changes, and the job gate below
   # turns those runs into skips so real builds stay manual.
   push:
-    branches: [parity/windows-macos]
+    branches: [parity/windows-macos, release/parity-trial-4]
     paths: [.github/workflows/parity.yml]
   workflow_dispatch:
 
@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/parity-trial-4'
     strategy:
       fail-fast: false
       matrix:
@@ -63,6 +63,12 @@ jobs:
         run: |
           ver="$(awk '/^\[package\]/{p=1} p && /^version/{print; exit}' Cargo.toml | cut -d'"' -f2)"
           echo "stage=Volna-$ver-parity-${{ matrix.platform }}" >> "$GITHUB_OUTPUT"
+      - name: Test release regressions (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --locked --lib
+      - name: Test real Windows named pipe duplex
+        if: matrix.os == 'windows-latest'
+        run: cargo test --locked --lib pending_read_does_not_block_command_write
       - name: Build Volna
         run: cargo build --release --locked
 
@@ -503,3 +509,102 @@ jobs:
           path: |
             Volna-*.${{ matrix.archive }}
             Volna-*.${{ matrix.archive }}.sha256
+
+  publish-parity4:
+    # Never runs on main or any other trial branch.
+    if: github.repository == 'wiseakk/Volna' && github.ref == 'refs/heads/release/parity-trial-4'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Volna-parity-*
+          path: artifacts
+      - name: Verify all archives and prepare release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release
+          for platform in linux-x86_64 windows-x86_64 macos-x86_64; do
+            (
+              cd "artifacts/Volna-parity-$platform"
+              sha256sum --strict -c -- *.sha256
+            )
+          done
+          python3 - <<'PYVERIFY'
+          import hashlib, pathlib, plistlib, shutil, tarfile, zipfile
+          expected = {
+              "linux-x86_64.tar.gz": ("volna", "install.sh"),
+              "windows-x86_64.zip": ("volna.exe", "volna-launch.exe", "wezterm/wezterm-gui.exe", "mpv/mpv.exe", "volna-slskd/slskd.exe"),
+              "macos-x86_64.tar.gz": ("volna","mpv","kitty.app/Contents/MacOS/kitty","volna-slskd/slskd"),
+          }
+          for suffix, required in expected.items():
+              p, = pathlib.Path("artifacts").glob("**/*-" + suffix)
+              is_zip = p.suffix == ".zip"
+              with (zipfile.ZipFile(p) if is_zip else tarfile.open(p)) as z:
+                  names = z.namelist() if is_zip else z.getnames()
+                  if is_zip:
+                      assert z.testzip() is None
+                  def read_member(name):
+                      return z.open(name) if is_zip else z.extractfile(name)
+                  manifest, = [name for name in names if name.count("/") == 1 and name.endswith("/SHA256SUMS.txt")]
+                  root = manifest.rsplit("/", 1)[0] + "/"
+                  if suffix.startswith("macos"):
+                      with read_member(root + "Volna.app/Contents/Info.plist") as f:
+                          launch = plistlib.load(f)["CFBundleExecutable"]
+                      required += ("Volna.app/Contents/MacOS/" + launch,)
+                  assert all(root + name in names for name in required)
+                  with read_member(manifest) as f:
+                      lines = f.read().decode().splitlines()
+                  assert lines
+                  for line in lines:
+                      digest, name = line.split(maxsplit=1)
+                      with read_member(root + name) as f:
+                          assert hashlib.file_digest(f, "sha256").hexdigest() == digest, name
+                  print(p.name, len(lines), "internal hashes verified")
+              shutil.copyfile(p, pathlib.Path("release", "Volna-0.3.0-parity.4-" + suffix))
+          PYVERIFY
+          cd release
+          sha256sum -- Volna-* > SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
+      - name: Publish new prerelease only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXACT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag=volna-0.3.0-parity.4
+          cd release
+          if gh release view "$tag" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Release or tag already exists; refusing to overwrite"; exit 1
+          fi
+          cat > ../notes.md <<'NOTES'
+          Пробная сборка для Linux x64, Windows x64 и Intel macOS.
+
+          - Восстановление mpv после разрыва IPC; устаревшие события загрузки и EOF игнорируются при смене трека; исправлена остановка при ошибке выбора файла и тайм-ауте.
+          - Windows: независимые чтение и запись именованного канала. Добавлен отдельный регрессионный тест.
+          - Визуализатор слушает конкретный поток mpv на Linux и поддерживаемых Windows/macOS. На старой Windows 10 при отсутствии process loopback резервный анализатор декодирует только локальный файл в позиции воспроизведения (без системного звука, без учёта выходных эффектов и кроссфейда; неподдерживаемые форматы остаются без визуализации).
+          - Сохранены бесконечный ремикс, исправления синхролирики и поиска альбомов.
+
+          Нативные пользовательские окна, аудиоустройства и разрешения Windows/macOS отдельно не проверены. Этот выпуск не заменяет стабильный Latest.
+          NOTES
+          gh release create "$tag" --target "$EXACT_SHA" --draft --prerelease --latest=false --title 'Volna 0.3.0-parity.4 — исправления воспроизведения и визуализатора' --notes-file ../notes.md Volna-* SHA256SUMS.txt
+          gh release view "$tag" --json isDraft,isPrerelease,targetCommitish,assets > ../draft.json
+          python3 - <<'PYVERIFY'
+          import hashlib, json, os, pathlib
+          d = json.loads(pathlib.Path("../draft.json").read_text())
+          assert d["isDraft"] and d["isPrerelease"] and d["targetCommitish"] == os.environ["EXACT_SHA"]
+          files = set(pathlib.Path(".").glob("Volna-*")) | {pathlib.Path("SHA256SUMS.txt")}
+          assets = {asset["name"]: asset for asset in d["assets"]}
+          assert len(files) == len(assets) == 4 and set(assets) == {p.name for p in files}
+          for p in files:
+              with p.open("rb") as f: assert assets[p.name]["digest"] == "sha256:" + hashlib.file_digest(f, "sha256").hexdigest()
+              assert assets[p.name]["size"] == p.stat().st_size
+          PYVERIFY
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$EXACT_SHA"
+          gh release view "$tag" --json isDraft,isPrerelease,url,assets --jq 'select(.isDraft==false and .isPrerelease==true and (.assets|length)==4) | .url'

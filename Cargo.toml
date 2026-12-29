@@ -23,6 +23,8 @@ toml = "1"
 unicode-width = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+symphonia = { version = "=0.5.5", default-features = false, features = ["all"] }
+windows-core = "0.62"
 # WASAPI loopback capture for the visualiser: the raw windows-rs bindings keep
 # the dependency surface exactly where it is needed (one module) and let the
 # rest of the crate stay free of platform crates.
@@ -36,6 +38,9 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_System_Variant",
 ] }
+
+[dev-dependencies]
+symphonia = { version = "=0.5.5", default-features = false, features = ["all"] }
 
 [features]
 # Soulseek-only edition: removes the Yandex token extraction CLI and the

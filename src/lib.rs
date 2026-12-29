@@ -22,6 +22,8 @@ pub mod transfers;
 pub mod ui;
 pub mod util;
 pub mod visualizer;
+#[cfg(any(target_os = "windows", test))]
+mod visualizer_file;
 #[cfg(target_os = "macos")]
 pub mod visualizer_macos;
 #[cfg(target_os = "windows")]

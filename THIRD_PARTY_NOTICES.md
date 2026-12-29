@@ -145,3 +145,32 @@ The separate, unmodified slskd 0.26.2 executable is downloaded from its
 upstream release by `packaging/install-soulseek-helper.sh`. Its distribution
 contains the upstream license. The pinned release source and build scripts
 are available at https://github.com/slskd/slskd/tree/0.26.2.
+
+## Windows local-file spectrum fallback
+
+The optional local decoder is built from unmodified upstream crates. Source code for the MPL-2.0 covered components is available at the exact versions linked below. The fallback is compiled for Windows and in test builds on other platforms.
+
+| Crate | Version | Upstream license expression | Original text(s) |
+| --- | --- | --- | --- |
+| [arrayvec](https://crates.io/crates/arrayvec/0.7.9) | 0.7.9 | MIT OR Apache-2.0 | [LICENSE-MIT](third_party_licenses/symphonia/arrayvec-LICENSE-MIT) · [LICENSE-APACHE](third_party_licenses/symphonia/arrayvec-LICENSE-APACHE) |
+| [core_detect](https://crates.io/crates/core_detect/1.0.0) | 1.0.0 | MIT/Apache-2.0 | [LICENSE-MIT](third_party_licenses/symphonia/core_detect-LICENSE-MIT) · [LICENSE-APACHE](third_party_licenses/symphonia/core_detect-LICENSE-APACHE) |
+| [encoding_rs](https://crates.io/crates/encoding_rs/0.8.44) | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | [LICENSE-WHATWG](third_party_licenses/symphonia/encoding_rs-LICENSE-WHATWG) · [LICENSE-MIT](third_party_licenses/symphonia/encoding_rs-LICENSE-MIT) · [LICENSE-APACHE](third_party_licenses/symphonia/encoding_rs-LICENSE-APACHE) |
+| [extended](https://crates.io/crates/extended/0.1.0) | 0.1.0 | MIT | [LICENSE.txt](third_party_licenses/symphonia/extended-LICENSE.txt) |
+| [multiversion_no_op](https://crates.io/crates/multiversion_no_op/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | [LICENSE-MIT](third_party_licenses/symphonia/multiversion_no_op-LICENSE-MIT) · [LICENSE-APACHE](third_party_licenses/symphonia/multiversion_no_op-LICENSE-APACHE) |
+| [simdutf8](https://crates.io/crates/simdutf8/0.1.5) | 0.1.5 | MIT OR Apache-2.0 | [LICENSE-MIT](third_party_licenses/symphonia/simdutf8-LICENSE-MIT) · [LICENSE-Apache](third_party_licenses/symphonia/simdutf8-LICENSE-Apache) |
+| [symphonia](https://crates.io/crates/symphonia/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-bundle-flac](https://crates.io/crates/symphonia-bundle-flac/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-bundle-mp3](https://crates.io/crates/symphonia-bundle-mp3/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-codec-aac](https://crates.io/crates/symphonia-codec-aac/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-codec-adpcm](https://crates.io/crates/symphonia-codec-adpcm/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-codec-alac](https://crates.io/crates/symphonia-codec-alac/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-codec-pcm](https://crates.io/crates/symphonia-codec-pcm/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-codec-vorbis](https://crates.io/crates/symphonia-codec-vorbis/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-core](https://crates.io/crates/symphonia-core/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-format-caf](https://crates.io/crates/symphonia-format-caf/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-format-isomp4](https://crates.io/crates/symphonia-format-isomp4/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-format-mkv](https://crates.io/crates/symphonia-format-mkv/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-format-ogg](https://crates.io/crates/symphonia-format-ogg/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-format-riff](https://crates.io/crates/symphonia-format-riff/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-metadata](https://crates.io/crates/symphonia-metadata/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |
+| [symphonia-utils-xiph](https://crates.io/crates/symphonia-utils-xiph/0.5.5) | 0.5.5 | MPL-2.0 | [MPL-2.0](third_party_licenses/symphonia/MPL-2.0.txt) |

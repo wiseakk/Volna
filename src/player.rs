@@ -9,6 +9,8 @@
 
 use crate::model::TrackSource;
 use serde_json::{Value, json};
+use std::cell::Cell;
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
@@ -16,15 +18,15 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Windows IPC transport. mpv serves `--input-ipc-server` as a named pipe
 /// there (duplex, byte read mode, one thread per client, access restricted to
-/// the current user), so the client side is a plain synchronous handle: one
-/// thread blocks on ReadFile for events while the worker writes commands.
+/// the current user). Overlapped I/O permits reading events while the worker
+/// sends commands on the same connection; duplicate handles alone do not.
 #[cfg(windows)]
 mod windows_pipe {
     use std::io;
@@ -36,6 +38,79 @@ mod windows_pipe {
     const GENERIC_READ: u32 = 0x8000_0000;
     const GENERIC_WRITE: u32 = 0x4000_0000;
     const OPEN_EXISTING: u32 = 3;
+    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+    const ERROR_IO_PENDING: i32 = 997;
+    const WAIT_TIMEOUT: u32 = 258;
+    const WAIT_OBJECT_0: u32 = 0;
+    const WRITE_TIMEOUT_MS: u32 = 2000;
+
+    // OVERLAPPED's offset/pointer union occupies eight bytes on both Win32
+    // and Win64; pointer-sized Internal fields precede it. Pipe offsets are zero.
+    #[repr(C)]
+    struct Overlapped {
+        internal: usize,
+        internal_high: usize,
+        offsets: [u32; 2],
+        event: HANDLE,
+    }
+
+    struct PendingIo(Overlapped);
+
+    impl PendingIo {
+        fn new() -> io::Result<Self> {
+            let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+            if event.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self(Overlapped {
+                internal: 0,
+                internal_high: 0,
+                offsets: [0; 2],
+                event,
+            }))
+        }
+
+        // Even when a write times out, the OS must finish (or acknowledge
+        // cancellation) before the operation/borrowed buffer can be dropped.
+        fn complete(&mut self, handle: HANDLE, ok: i32, timeout: Option<u32>) -> io::Result<usize> {
+            if ok == 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() != Some(ERROR_IO_PENDING) {
+                    return Err(err);
+                }
+                if let Some(timeout) = timeout {
+                    let wait = unsafe { WaitForSingleObject(self.0.event, timeout) };
+                    if wait != WAIT_OBJECT_0 {
+                        let error = if wait == WAIT_TIMEOUT {
+                            io::Error::new(io::ErrorKind::TimedOut, "mpv pipe write timed out")
+                        } else {
+                            io::Error::last_os_error()
+                        };
+                        unsafe {
+                            // Cancel only this operation, never the reader.
+                            CancelIoEx(handle, &self.0);
+                            let mut discarded = 0;
+                            GetOverlappedResult(handle, &mut self.0, &mut discarded, 1);
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            let mut transferred = 0;
+            let ok = unsafe { GetOverlappedResult(handle, &mut self.0, &mut transferred, 1) };
+            if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(transferred as usize)
+            }
+        }
+    }
+
+    impl Drop for PendingIo {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0.event) };
+        }
+    }
     const DUPLICATE_SAME_ACCESS: u32 = 2;
     const INVALID_HANDLE: isize = -1;
 
@@ -60,16 +135,30 @@ mod windows_pipe {
             lp_buffer: *mut std::ffi::c_void,
             n_number_of_bytes_to_read: u32,
             lp_number_of_bytes_read: *mut u32,
-            lp_overlapped: *const std::ffi::c_void,
+            lp_overlapped: *mut Overlapped,
         ) -> i32;
         fn WriteFile(
             h_file: HANDLE,
             lp_buffer: *const std::ffi::c_void,
             n_number_of_bytes_to_write: u32,
             lp_number_of_bytes_written: *mut u32,
-            lp_overlapped: *const std::ffi::c_void,
+            lp_overlapped: *mut Overlapped,
         ) -> i32;
         fn CloseHandle(h_object: HANDLE) -> i32;
+        fn CreateEventW(
+            attributes: *const std::ffi::c_void,
+            manual_reset: i32,
+            initial_state: i32,
+            name: *const u16,
+        ) -> HANDLE;
+        fn GetOverlappedResult(
+            handle: HANDLE,
+            overlapped: *mut Overlapped,
+            transferred: *mut u32,
+            wait: i32,
+        ) -> i32;
+        fn CancelIoEx(handle: HANDLE, overlapped: *const Overlapped) -> i32;
+        fn WaitForSingleObject(handle: HANDLE, timeout: u32) -> u32;
         fn GetCurrentProcess() -> HANDLE;
         fn DuplicateHandle(
             h_source_process_handle: HANDLE,
@@ -82,7 +171,7 @@ mod windows_pipe {
         ) -> i32;
     }
 
-    /// One synchronous duplex pipe handle. Ownership moves with the value and
+    /// One overlapped duplex pipe handle. Ownership moves with the value and
     /// exactly one thread uses a handle at a time, so the Drop-close below
     /// never races another user of the same handle.
     pub struct PipeHandle {
@@ -104,7 +193,7 @@ mod windows_pipe {
                     0,
                     std::ptr::null(),
                     OPEN_EXISTING,
-                    0,
+                    FILE_FLAG_OVERLAPPED,
                     std::ptr::null_mut(),
                 )
             };
@@ -145,27 +234,27 @@ mod windows_pipe {
             if buf.is_empty() {
                 return Ok(0);
             }
-            let mut read = 0u32;
+            let mut pending = PendingIo::new()?;
             let ok = unsafe {
                 ReadFile(
                     self.handle,
                     buf.as_mut_ptr().cast(),
                     buf.len().min(u32::MAX as usize) as u32,
-                    &mut read,
-                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    &mut pending.0,
                 )
             };
-            if ok == 0 {
-                let error = io::Error::last_os_error();
-                if matches!(
-                    error.raw_os_error(),
-                    Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA)
-                ) {
-                    return Ok(0);
+            match pending.complete(self.handle, ok, None) {
+                Err(err)
+                    if matches!(
+                        err.raw_os_error(),
+                        Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA)
+                    ) =>
+                {
+                    Ok(0)
                 }
-                return Err(error);
+                result => result,
             }
-            Ok(read as usize)
         }
     }
 
@@ -174,24 +263,126 @@ mod windows_pipe {
             if buf.is_empty() {
                 return Ok(0);
             }
-            let mut written = 0u32;
+            let mut pending = PendingIo::new()?;
             let ok = unsafe {
                 WriteFile(
                     self.handle,
                     buf.as_ptr().cast(),
                     buf.len().min(u32::MAX as usize) as u32,
-                    &mut written,
-                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    &mut pending.0,
                 )
             };
-            if ok == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(written as usize)
+            pending.complete(self.handle, ok, Some(WRITE_TIMEOUT_MS))
         }
 
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::io::Write;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CreateNamedPipeW(
+                name: *const u16,
+                open_mode: u32,
+                pipe_mode: u32,
+                instances: u32,
+                out_buffer: u32,
+                in_buffer: u32,
+                timeout: u32,
+                attributes: *const std::ffi::c_void,
+            ) -> HANDLE;
+            fn ConnectNamedPipe(handle: HANDLE, overlapped: *mut Overlapped) -> i32;
+        }
+
+        #[test]
+        fn pending_read_does_not_block_command_write() {
+            let name = format!(
+                r"\\.\pipe\volna-test-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            );
+            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            let handle = unsafe {
+                CreateNamedPipeW(
+                    wide.as_ptr(),
+                    FILE_FLAG_OVERLAPPED | 3,
+                    0,
+                    1,
+                    4096,
+                    4096,
+                    0,
+                    std::ptr::null(),
+                )
+            };
+            assert!(!handle.is_null() && handle as isize != INVALID_HANDLE);
+            let mut server = PipeHandle { handle };
+            let mut connect = PendingIo::new().unwrap();
+            let ok = unsafe { ConnectNamedPipe(server.handle, &mut connect.0) };
+            assert_eq!(ok, 0);
+            assert_eq!(
+                io::Error::last_os_error().raw_os_error(),
+                Some(ERROR_IO_PENDING)
+            );
+            let client = PipeHandle::connect(&name).unwrap();
+            connect
+                .complete(server.handle, ok, Some(WRITE_TIMEOUT_MS))
+                .unwrap();
+            let mut writer = client.try_clone().unwrap();
+
+            let mut reply = [0; 1];
+            let mut read = PendingIo::new().unwrap();
+            let read_ok = unsafe {
+                ReadFile(
+                    client.handle,
+                    reply.as_mut_ptr().cast(),
+                    1,
+                    std::ptr::null_mut(),
+                    &mut read.0,
+                )
+            };
+            let was_pending =
+                read_ok == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_IO_PENDING);
+
+            let peer = std::thread::spawn(move || {
+                let mut cmd = [0; 1];
+                let mut request = PendingIo::new()?;
+                let ok = unsafe {
+                    ReadFile(
+                        server.handle,
+                        cmd.as_mut_ptr().cast(),
+                        1,
+                        std::ptr::null_mut(),
+                        &mut request.0,
+                    )
+                };
+                let received = request.complete(server.handle, ok, Some(WRITE_TIMEOUT_MS))?;
+                if received != 1 || cmd != *b"Q" {
+                    return Err(io::Error::other("unexpected request"));
+                }
+                server.write_all(b"A")
+            });
+
+            // Do not panic while a request still owns the stack buffer:
+            // always complete or cancel the pending read first.
+            let wrote = writer.write_all(b"Q");
+            let received = read.complete(client.handle, read_ok, Some(WRITE_TIMEOUT_MS));
+            let peer_result = peer.join().unwrap();
+            assert!(was_pending, "read must precede the command");
+            wrote.unwrap();
+            assert_eq!(received.unwrap(), 1);
+            peer_result.unwrap();
+            assert_eq!(reply, *b"A");
         }
     }
 }
@@ -300,6 +491,7 @@ impl MediaResolver for DefaultResolver {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEvent {
+    ForLoad(u64, Box<PlayerEvent>),
     TimePos(f64),
     SeekFinished {
         id: u64,
@@ -354,6 +546,7 @@ impl GainFade {
 
 enum PlayerCommand {
     Play {
+        id: u64,
         media: ResolvedMedia,
         pause: bool,
         start: Option<f64>,
@@ -372,9 +565,22 @@ enum PlayerCommand {
     Shutdown,
 }
 
-/// Handle to the mpv background worker. Cloning is not needed: the UI keeps a
-/// single handle and sends commands through it.
+/// Published only while the matching mpv child owns this playback endpoint.
+struct CaptureTarget {
+    name: String,
+    pid: Arc<AtomicU32>,
+}
+impl Drop for CaptureTarget {
+    fn drop(&mut self) {
+        self.pid.store(0, Ordering::Release);
+    }
+}
+
+/// Handle to the mpv background worker.
 pub struct Player {
+    audio_client: String,
+    child_pid: Arc<AtomicU32>,
+    load_id: Cell<u64>,
     cmd_tx: Option<Sender<PlayerCommand>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -394,6 +600,17 @@ impl Player {
         initial_gain: f64,
         on_event: impl Fn(PlayerEvent) + Send + Sync + 'static,
     ) -> Self {
+        static CLIENT_SEQ: AtomicU32 = AtomicU32::new(0);
+        let audio_client = format!(
+            "volna-{}-{}",
+            std::process::id(),
+            CLIENT_SEQ.fetch_add(1, Ordering::Relaxed)
+        );
+        let child_pid = Arc::new(AtomicU32::new(0));
+        let target = CaptureTarget {
+            name: audio_client.clone(),
+            pid: child_pid.clone(),
+        };
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let callback: Arc<dyn Fn(PlayerEvent) + Send + Sync> = Arc::new(on_event);
         let worker = thread::Builder::new()
@@ -405,13 +622,54 @@ impl Player {
                     initial_muted,
                     initial_gain,
                     callback,
+                    target,
                 )
             })
             .ok();
         Self {
+            audio_client,
+            child_pid,
+            load_id: Cell::new(LOAD_ID_BASE - 1),
             cmd_tx: Some(cmd_tx),
             worker,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_stop_probe() -> (Self, Receiver<()>) {
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (sent, received) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            while let Ok(cmd) = cmd_rx.recv() {
+                match cmd {
+                    PlayerCommand::Stop => {
+                        let _ = sent.send(());
+                    }
+                    PlayerCommand::Shutdown => break,
+                    _ => {}
+                }
+            }
+        });
+        (
+            Self {
+                audio_client: "test".into(),
+                child_pid: Arc::new(AtomicU32::new(0)),
+                load_id: Cell::new(LOAD_ID_BASE - 1),
+                cmd_tx: Some(cmd_tx),
+                worker: Some(worker),
+            },
+            received,
+        )
+    }
+
+    pub(crate) fn audio_client(&self) -> &str {
+        &self.audio_client
+    }
+    pub(crate) fn child_pid(&self) -> u32 {
+        self.child_pid.load(Ordering::Acquire)
+    }
+    pub(crate) fn is_current_load(&self, id: u64) -> bool {
+        self.load_id.get() == id
     }
 
     fn send(&self, cmd: PlayerCommand) {
@@ -423,7 +681,10 @@ impl Player {
     /// Loads a track, replacing whatever is currently playing. `start` is an
     /// optional resume position in seconds.
     pub fn play(&self, media: ResolvedMedia, start: Option<f64>, paused: bool) {
+        let id = self.load_id.get().wrapping_add(1).max(LOAD_ID_BASE);
+        self.load_id.set(id);
         self.send(PlayerCommand::Play {
+            id,
             media,
             pause: paused,
             start,
@@ -575,6 +836,10 @@ fn parse_mpv_event(value: &Value) -> Option<PlayerEvent> {
 /// UI submits at most one tracked seek at a time during normal operation.
 #[derive(Default)]
 struct IpcObserver {
+    entry: Option<i64>,
+    entries: VecDeque<(i64, u64)>,
+    pending: VecDeque<(i64, PlayerEvent)>,
+    legacy: bool,
     accepted: Option<(u64, bool, Option<f64>)>,
 }
 
@@ -587,10 +852,36 @@ impl IpcObserver {
                 // Loadfile reply: success is still pending `file-loaded`;
                 // anything else means mpv rejected the command outright.
                 match value.get("error").and_then(Value::as_str) {
-                    Some("success") | None => {}
-                    Some(err) => emit(PlayerEvent::Error(format!(
-                        "mpv refused the load request: {err}"
-                    ))),
+                    Some("success") | None => {
+                        if let Some(entry) = value
+                            .pointer("/data/playlist_entry_id")
+                            .and_then(Value::as_i64)
+                        {
+                            self.entries.push_back((entry, id));
+                            if self.entries.len() > 32 {
+                                self.entries.pop_front();
+                            }
+                            self.pending.retain(|(e, event)| {
+                                if *e == entry {
+                                    emit(PlayerEvent::ForLoad(id, Box::new(event.clone())));
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                        } else {
+                            self.legacy = true;
+                            for (_, e) in self.pending.drain(..) {
+                                emit(e);
+                            }
+                        }
+                    }
+                    Some(err) => emit(PlayerEvent::ForLoad(
+                        id,
+                        Box::new(PlayerEvent::Error(format!(
+                            "mpv refused the load request: {err}"
+                        ))),
+                    )),
                 }
                 return;
             }
@@ -625,7 +916,31 @@ impl IpcObserver {
             }
             _ => {}
         }
+        if value["event"] == "start-file" {
+            self.entry = value["playlist_entry_id"].as_i64();
+        }
         if let Some(event) = parse_mpv_event(value) {
+            if !self.legacy
+                && matches!(
+                    event,
+                    PlayerEvent::FileLoaded | PlayerEvent::FileEnded { .. }
+                )
+                && let Some(entry) = (if matches!(event, PlayerEvent::FileLoaded) {
+                    self.entry
+                } else {
+                    value["playlist_entry_id"].as_i64()
+                })
+            {
+                if let Some((_, id)) = self.entries.iter().find(|(e, _)| *e == entry) {
+                    emit(PlayerEvent::ForLoad(*id, Box::new(event)));
+                } else {
+                    if self.pending.len() >= 32 {
+                        self.pending.pop_front();
+                    }
+                    self.pending.push_back((entry, event));
+                }
+                return;
+            }
             if let PlayerEvent::TimePos(position) = event
                 && let Some((_, true, reported)) = self.accepted.as_mut()
             {
@@ -704,17 +1019,29 @@ fn describe_exit(status: &std::process::ExitStatus) -> String {
 }
 
 #[cfg(unix)]
-fn spawn_mpv(program: &Path, socket: &Path, volume: f64, muted: bool) -> std::io::Result<Child> {
+fn spawn_mpv(
+    program: &Path,
+    socket: &Path,
+    volume: f64,
+    muted: bool,
+    client: &str,
+) -> std::io::Result<Child> {
     let cmd = Command::new(program);
     let ipc = format!("--input-ipc-server={}", socket.to_string_lossy());
-    spawn_mpv_inner(cmd, ipc, volume, muted)
+    spawn_mpv_inner(cmd, ipc, volume, muted, client)
 }
 
 #[cfg(windows)]
-fn spawn_mpv(program: &Path, pipe: &str, volume: f64, muted: bool) -> std::io::Result<Child> {
+fn spawn_mpv(
+    program: &Path,
+    pipe: &str,
+    volume: f64,
+    muted: bool,
+    client: &str,
+) -> std::io::Result<Child> {
     let cmd = Command::new(program);
     let ipc = format!("--input-ipc-server={pipe}");
-    spawn_mpv_inner(cmd, ipc, volume, muted)
+    spawn_mpv_inner(cmd, ipc, volume, muted, client)
 }
 
 fn spawn_mpv_inner(
@@ -722,6 +1049,7 @@ fn spawn_mpv_inner(
     ipc: String,
     volume: f64,
     muted: bool,
+    client: &str,
 ) -> std::io::Result<Child> {
     let volume_arg = format!("--volume={:.3}", volume.clamp(0.0, 100.0));
     let mute_arg = format!("--mute={}", if muted { "yes" } else { "no" });
@@ -742,7 +1070,7 @@ fn spawn_mpv_inner(
         "--resume-playback=no",
         "--save-position-on-quit=no",
         "--gapless-audio=no",
-        "--audio-client-name=volna",
+        &format!("--audio-client-name={client}"),
         &volume_arg,
         &mute_arg,
         &ipc,
@@ -779,6 +1107,7 @@ fn worker_main(
     initial_muted: bool,
     initial_gain: f64,
     on_event: Arc<dyn Fn(PlayerEvent) + Send + Sync>,
+    target: CaptureTarget,
 ) {
     let endpoint = ipc_endpoint();
     #[cfg(unix)]
@@ -796,6 +1125,7 @@ fn worker_main(
         &endpoint,
         mpv_volume(initial_volume, initial_gain),
         initial_muted,
+        &target.name,
     ) {
         Ok(child) => child,
         Err(err) => {
@@ -819,6 +1149,7 @@ fn worker_main(
         }
     };
 
+    target.pid.store(child.id(), Ordering::Release);
     let stream = connect_with_retry(&endpoint, &mut child);
     let Some(stream) = stream else {
         let message = child
@@ -834,6 +1165,7 @@ fn worker_main(
             })
             .unwrap_or_else(|| "Could not connect to mpv IPC".to_string());
         cleanup_orphans(&endpoint, Some(&mut child));
+        target.pid.store(0, Ordering::Release);
         on_event(PlayerEvent::Error(message));
         drain_until_shutdown(cmd_rx);
         return;
@@ -843,6 +1175,7 @@ fn worker_main(
         Ok(writer) => writer,
         Err(err) => {
             cleanup_orphans(&endpoint, Some(&mut child));
+            target.pid.store(0, Ordering::Release);
             on_event(PlayerEvent::Error(format!("mpv IPC error: {err}")));
             drain_until_shutdown(cmd_rx);
             return;
@@ -851,6 +1184,7 @@ fn worker_main(
 
     let shutdown = Arc::new(AtomicBool::new(false));
     let reader_handle = {
+        let live_pid = target.pid.clone();
         let shutdown = Arc::clone(&shutdown);
         let on_event = Arc::clone(&on_event);
         thread::Builder::new()
@@ -864,6 +1198,7 @@ fn worker_main(
                         observer.handle(&value, &*on_event);
                     }
                 }
+                live_pid.store(0, Ordering::Release);
                 if !shutdown.load(Ordering::SeqCst) {
                     on_event(PlayerEvent::Error("mpv connection closed".into()));
                 }
@@ -890,7 +1225,7 @@ fn worker_main(
     let mut gain = initial_gain;
     let mut fade: Option<GainFade> = None;
     let mut last_update = Instant::now();
-    let mut next_load_id = LOAD_ID_BASE;
+
     loop {
         // Device gain advances on the player worker, independent of the UI FPS.
         let now = Instant::now();
@@ -921,14 +1256,14 @@ fn worker_main(
         let result = match cmd {
             PlayerCommand::Shutdown => break,
             PlayerCommand::Play {
+                id,
                 media,
                 pause,
                 start,
             } => {
                 // Track the load so mpv's reply (or rejection) is attributable
                 // to this exact command instead of a generic request_id 0.
-                let id = next_load_id;
-                next_load_id = if id == u64::MAX { LOAD_ID_BASE } else { id + 1 };
+
                 write_json(
                     &mut writer,
                     &loadfile_command(&media, pause, start, Some(id)),
@@ -1148,6 +1483,33 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_correlates_entry_even_when_reply_arrives_last() {
+        let mut obs = IpcObserver::default();
+        let mut events = Vec::new();
+        for v in [
+            json!({"event":"start-file","playlist_entry_id":3}),
+            json!({"event":"file-loaded"}),
+            json!({"request_id":LOAD_ID_BASE,"error":"success","data":{"playlist_entry_id":3}}),
+            json!({"request_id":LOAD_ID_BASE+1,"error":"success","data":{"playlist_entry_id":4}}),
+            json!({"event":"start-file","playlist_entry_id":4}),
+            json!({"event":"end-file","reason":"eof","playlist_entry_id":3}),
+            json!({"event":"file-loaded"}),
+        ] {
+            let out = std::cell::RefCell::new(Vec::new());
+            obs.handle(&v, &|e| out.borrow_mut().push(e));
+            events.extend(out.into_inner());
+        }
+        let ids: Vec<_> = events
+            .into_iter()
+            .map(|ev| match ev {
+                PlayerEvent::ForLoad(id, _) => id,
+                _ => 0,
+            })
+            .collect();
+        assert_eq!(ids, [LOAD_ID_BASE, LOAD_ID_BASE, LOAD_ID_BASE + 1]);
+    }
+
+    #[test]
     fn ipc_observer_tracks_load_replies_separately_from_seeks() {
         use std::cell::RefCell;
         let mut observer = IpcObserver::default();
@@ -1173,7 +1535,12 @@ mod tests {
         assert_eq!(
             *events.borrow(),
             [
-                PlayerEvent::Error("mpv refused the load request: invalid argument".into()),
+                PlayerEvent::ForLoad(
+                    LOAD_ID_BASE + 1,
+                    Box::new(PlayerEvent::Error(
+                        "mpv refused the load request: invalid argument".into()
+                    ))
+                ),
                 PlayerEvent::SeekFinished {
                     id: 9,
                     position: None,

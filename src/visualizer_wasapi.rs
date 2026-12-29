@@ -1,205 +1,154 @@
-//! Windows front-end: WASAPI loopback capture on the default render endpoint.
-//!
-//! The setup runs synchronously on the caller thread (a handful of COM calls,
-//! sub-millisecond) so `None` can mean "capture unavailable" and the app can
-//! toast once. The read loop lives on a worker thread that only waits on the
-//! WASAPI event and drains packets; COM is initialised per-thread with the
-//! cpal pattern (STA by default, `RPC_E_CHANGED_MODE` tolerated). Silence is
-//! delivered as `AUDCLNT_BUFFERFLAGS_SILENT` packets, and a wait timeout
-//! (stall) feeds zeros so the spectrum decays instead of freezing.
-//!
-//! Decoding and the analysis pipeline are shared with [`crate::visualizer`]:
-//! the mix format is parsed into a [`CaptureFormat`] and frames are decoded
-//! into mono f32, byte-for-byte compatible with the Linux front-end.
-
+//! Isolated process-loopback capture of the active mpv child, never the default endpoint.
+//! Unsupported Windows versions fail closed. No microphone or system mix fallback.
+//! Microsoft documents a minimum OS build of 20348 for process-loopback activation.
 use std::ptr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use windows::Win32::{
     Foundation::{self, CloseHandle, WAIT_TIMEOUT},
-    Media::Audio::{
-        self, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
-        AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient,
-        IAudioClient, IMMDevice, IMMDeviceEnumerator, eMultimedia, eRender,
-    },
+    Media::Audio::*,
     System::{
-        Com,
-        Com::{
-            CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
-        },
+        Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0_0, PROPVARIANT_0_0_0},
+        Com::{BLOB, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
         Threading::{CreateEventW, WaitForSingleObject},
+        Variant::VT_BLOB,
     },
 };
+use windows::core::{Interface, Ref, implement};
 
 use crate::visualizer::{
     CaptureFormat, SpectrumPipeline, VisualizerHandle, decode_frames_mono, log_timing_line,
     open_timing_log, parse_waveformatex, wall_secs,
 };
 
-// COM initialised per-thread, cpal-style: STA by default; when another
-// apartment already won the race (`RPC_E_CHANGED_MODE`) COM marshals across
-// it, so the thread stays usable but must not uninitialise on the way out.
-thread_local! {
-    static COM_INIT: ComInit = ComInit::new();
-}
+// windows-rs supplies IAgileObject/FTM for this thread-safe callback. Only
+// a notification crosses apartments; GetActivateResult and all subsequent
+// IAudioClient operations stay on the original MTA worker.
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Completion(mpsc::SyncSender<()>);
 
-struct ComInit {
-    uninitialize: bool,
-}
-
-impl ComInit {
-    fn new() -> Self {
-        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        Self {
-            uninitialize: result.is_ok(),
-        }
+impl IActivateAudioInterfaceCompletionHandler_Impl for Completion_Impl {
+    fn ActivateCompleted(
+        &self,
+        _: Ref<IActivateAudioInterfaceAsyncOperation>,
+    ) -> windows::core::Result<()> {
+        let _ = self.0.try_send(());
+        Ok(())
     }
 }
 
-impl Drop for ComInit {
+struct Apartment;
+impl Drop for Apartment {
     fn drop(&mut self) {
-        if self.uninitialize {
-            unsafe { CoUninitialize() };
-        }
+        unsafe { CoUninitialize() };
     }
 }
 
-fn com_ready() {
-    COM_INIT.with(|_| {});
-}
-
-/// Everything the read loop needs, prepared synchronously by [`setup`].
 struct CaptureSetup {
     client: IAudioClient,
     capture: IAudioCaptureClient,
     event: Foundation::HANDLE,
     fmt: CaptureFormat,
-    /// `2 × device period`, clamped to `[20, 500]` ms: long enough to ride
-    /// out scheduling jitter, short enough to notice a stall or the stop flag.
     wait_timeout_ms: u32,
 }
 
-// SAFETY: the COM interfaces are created on the setup thread and moved to the
-// worker thread exactly once, where `com_ready()` initialises a fresh
-// apartment before any WASAPI call runs; no two threads ever touch the
-// interfaces concurrently, and the event handle is a synchronisation primitive
-// designed to cross threads. This mirrors cpal's WASAPI stream, which moves
-// its `IAudioClient` to the audio thread the same way.
-unsafe impl Send for CaptureSetup {}
-
-/// Wait timeout in ms for a device period given in 100 ns units.
 fn wait_timeout_ms(buffer_duration_hns: i64) -> u32 {
     ((buffer_duration_hns / 10_000) * 2).clamp(20, 500) as u32
 }
 
-/// WASAPI loopback capture of the default render endpoint. Returns `None`
-/// when no endpoint exists, the mix format is unsupported, or the stream
-/// cannot be started; playback is unaffected either way.
 pub fn spawn_capture(
+    pid: u32,
     on_bands: impl Fn(Vec<f32>, Instant) + Send + 'static,
 ) -> Option<VisualizerHandle> {
-    let setup = setup()?;
+    if pid == 0 {
+        return None;
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop);
-    let join: JoinHandle<()> = thread::Builder::new()
+    let (ready, result) = mpsc::sync_channel(1);
+    let join = thread::Builder::new()
         .name("volna-visualizer".into())
         .spawn(move || {
-            // The worker calls WASAPI interface methods, so it needs its own
-            // apartment (cpal initialises COM on every thread that touches
-            // WASAPI).
-            com_ready();
+            if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+                return;
+            }
+            let _apartment = Apartment;
+            let Some(setup) = setup(pid) else { return };
+            let _ = ready.send(());
             run_capture(setup, stop_worker, on_bands);
         })
         .ok()?;
+    result.recv().ok()?;
     Some(VisualizerHandle::in_process(stop, join))
 }
 
-/// Synchronous WASAPI setup on the caller thread. Every failure path cleans
-/// up the resources created so far and returns `None`.
-fn setup() -> Option<CaptureSetup> {
-    com_ready();
+fn setup(pid: u32) -> Option<CaptureSetup> {
     unsafe {
-        let enumerator: IMMDeviceEnumerator =
-            match Com::CoCreateInstance(&Audio::MMDeviceEnumerator, None, CLSCTX_ALL) {
-                Ok(e) => e,
-                Err(_) => return None,
-            };
-        let device: IMMDevice = match enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) {
-            Ok(d) => d,
-            Err(_) => return None,
+        let mut activation = AUDIOCLIENT_ACTIVATION_PARAMS {
+            ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+            Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                    TargetProcessId: pid,
+                    ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                },
+            },
         };
-        let client: IAudioClient = match device.Activate(CLSCTX_ALL, None) {
-            Ok(c) => c,
-            Err(_) => return None,
+        let mut variant = PROPVARIANT::default();
+        variant.Anonymous.Anonymous = std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+            vt: VT_BLOB,
+            Anonymous: PROPVARIANT_0_0_0 {
+                blob: BLOB {
+                    cbSize: size_of_val(&activation) as u32,
+                    pBlobData: (&raw mut activation).cast(),
+                },
+            },
+            ..Default::default()
+        });
+        let (notify, done) = mpsc::sync_channel(1);
+        let handler: IActivateAudioInterfaceCompletionHandler = Completion(notify).into();
+        let operation = ActivateAudioInterfaceAsync(
+            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            &IAudioClient::IID,
+            Some(&variant),
+            &handler,
+        )
+        .ok()?;
+        done.recv_timeout(Duration::from_secs(2)).ok()?;
+        let mut status = windows::core::HRESULT::default();
+        let mut iface = None;
+        operation.GetActivateResult(&mut status, &mut iface).ok()?;
+        status.ok().ok()?;
+        let client: IAudioClient = iface?.cast().ok()?;
+        // The virtual process-loopback device does not implement GetMixFormat.
+        // Match Microsoft's ApplicationLoopback sample: explicit 44.1 kHz PCM16 stereo.
+        let format = WAVEFORMATEX {
+            wFormatTag: 1,
+            nChannels: 2,
+            nSamplesPerSec: 44100,
+            nAvgBytesPerSec: 176400,
+            nBlockAlign: 4,
+            wBitsPerSample: 16,
+            cbSize: 0,
         };
-        let mix_ptr = match client.GetMixFormat() {
-            Ok(p) if !p.is_null() => p,
-            _ => return None,
-        };
-        // The mix format is the one format shared mode always supports; parse
-        // the raw bytes with the host-independent parser, then free the
-        // allocation the engine handed us.
-        let fmt = {
-            let cb_size = (*mix_ptr).cbSize as usize;
-            let bytes = std::slice::from_raw_parts(mix_ptr as *const u8, 18 + cb_size);
-            match parse_waveformatex(bytes) {
-                Some(fmt) => fmt,
-                None => {
-                    CoTaskMemFree(Some(mix_ptr as *const _));
-                    return None;
-                }
-            }
-        };
-
-        // Nominal device period drives both the buffer request and the wait
-        // timeout; fall back to 10 ms when the driver does not report one.
-        let mut default_period_hns: i64 = 0;
-        let _ = client.GetDevicePeriod(Some(&mut default_period_hns), None);
-        let buffer_duration_hns = if default_period_hns > 0 {
-            default_period_hns
-        } else {
-            100_000
-        };
-        let wait_timeout_ms = wait_timeout_ms(buffer_duration_hns);
-
-        let event = match CreateEventW(None, false, false, None) {
-            Ok(h) => h,
-            Err(_) => {
-                CoTaskMemFree(Some(mix_ptr as *const _));
-                return None;
-            }
-        };
-        let result = client.Initialize(
-            AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_LOOPBACK,
-            buffer_duration_hns,
-            0,
-            mix_ptr,
-            None,
-        );
-        // The engine copies the format during Initialize (stack-allocated
-        // formats are standard in Microsoft's own samples), so the allocation
-        // can go as soon as Initialize has succeeded.
-        CoTaskMemFree(Some(mix_ptr as *const _));
-        if result.is_err() {
-            let _ = CloseHandle(event);
-            return None;
-        }
-        if client.SetEventHandle(event).is_err() {
-            let _ = CloseHandle(event);
-            return None;
-        }
-        let capture: IAudioCaptureClient = match client.GetService() {
-            Ok(c) => c,
-            Err(_) => {
-                let _ = CloseHandle(event);
-                return None;
-            }
-        };
-        if client.Start().is_err() {
+        let fmt = parse_waveformatex(std::slice::from_raw_parts((&raw const format).cast(), 18))?;
+        client
+            .Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                    | AUDCLNT_STREAMFLAGS_LOOPBACK
+                    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+                0,
+                0,
+                &format,
+                None,
+            )
+            .ok()?;
+        let capture: IAudioCaptureClient = client.GetService().ok()?;
+        let event = CreateEventW(None, false, false, None).ok()?;
+        if client.SetEventHandle(event).is_err() || client.Start().is_err() {
             let _ = CloseHandle(event);
             return None;
         }
@@ -208,7 +157,7 @@ fn setup() -> Option<CaptureSetup> {
             capture,
             event,
             fmt,
-            wait_timeout_ms,
+            wait_timeout_ms: wait_timeout_ms(100000),
         })
     }
 }
@@ -262,7 +211,7 @@ fn run_capture(
                             if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
                                 // Silence: the buffer may be NULL, so synthesize
                                 // zeros from the frame count alone.
-                                mono.resize(num_frames as usize, 0.0);
+                                mono.resize(mono.len() + num_frames as usize, 0.0);
                             } else if !data.is_null() && num_frames > 0 {
                                 let bytes = std::slice::from_raw_parts(
                                     data,
@@ -274,7 +223,7 @@ fn run_capture(
                         }
                         // A packet vanished between the size check and the
                         // read; retry the drain.
-                        Err(e) if e.code() == Audio::AUDCLNT_S_BUFFER_EMPTY => continue,
+                        Err(e) if e.code() == AUDCLNT_S_BUFFER_EMPTY => continue,
                         Err(_) => {
                             failed = true;
                             break;

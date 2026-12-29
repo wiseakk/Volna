@@ -550,28 +550,29 @@ fn local_pulse_server(explicit: Option<&str>, runtime: Option<&str>) -> Option<S
         .then_some(server)
 }
 
-/// Resolve the monitor using the *server's* sink→source relation. No guessed
-/// suffix, microphone/default source, or server-discovery fallback is allowed.
+/// Select the exact player stream and its actual sink. Never capture the
+/// whole system or fall back to a microphone.
 #[cfg(target_os = "linux")]
-fn resolve_monitor(mut query: impl FnMut(&[&str]) -> Option<serde_json::Value>) -> Option<String> {
-    let info = query(&["info"])?;
-    if !info["server_name"]
-        .as_str()?
-        .starts_with("PulseAudio (on PipeWire ")
-    {
-        // Legacy PulseAudio may rescue an orphaned stream onto a default
-        // microphone. We only support a backend that honors both node flags.
+fn resolve_monitor(
+    audio_client: &str,
+    mut query: impl FnMut(&[&str]) -> Option<serde_json::Value>,
+) -> Option<(String, u32)> {
+    let inputs = query(&["list", "sink-inputs"])?;
+    let mut matched = inputs
+        .as_array()?
+        .iter()
+        .filter(|row| row["properties"]["application.name"].as_str() == Some(audio_client));
+    let row = matched.next()?;
+    if matched.next().is_some() {
         return None;
     }
-    let sink = info["default_sink_name"].as_str()?;
-    if sink.is_empty() {
-        return None;
-    }
+    let stream = u32::try_from(row["index"].as_u64()?).ok()?;
+    let sink = row["sink"].as_u64()?;
     let sinks = query(&["list", "sinks"])?;
     let row = sinks
         .as_array()?
         .iter()
-        .find(|row| row["name"].as_str() == Some(sink))?;
+        .find(|row| row["index"].as_u64() == Some(sink))?;
     let name = row["monitor_source"].as_str()?;
     if name.is_empty()
         || name.starts_with(['@', '-'])
@@ -580,7 +581,7 @@ fn resolve_monitor(mut query: impl FnMut(&[&str]) -> Option<serde_json::Value>) 
     {
         return None;
     }
-    Some(name.to_string())
+    Some((name.to_owned(), stream))
 }
 
 #[cfg(target_os = "linux")]
@@ -603,11 +604,12 @@ fn pactl_query(server: &str, args: &[&str]) -> Option<serde_json::Value> {
 }
 
 #[cfg(target_os = "linux")]
-fn monitor_capture_command(server: &str, monitor: &str) -> Command {
+fn monitor_capture_command(server: &str, monitor: &str, stream: u32) -> Command {
     let mut command = Command::new("parec");
     command
         .arg(format!("--server={server}"))
         .arg(format!("--device={monitor}"))
+        .arg(format!("--monitor-stream={stream}"))
         .env("PULSE_SERVER", server)
         .env_remove("PULSE_SOURCE");
     command.args([
@@ -629,28 +631,34 @@ fn monitor_capture_command(server: &str, monitor: &str) -> Command {
 /// a vanished monitor leave the visualiser idle; playback is independent.
 ///
 /// Front-ends:
-/// - Linux: `parec` on the PipeWire-Pulse playback monitor,
-/// - Windows: WASAPI loopback on the default render endpoint,
-/// - macOS: CoreAudio process tap over a private aggregate device.
+/// - Linux: `parec` restricted to the active Volna playback stream,
+/// - Windows: WASAPI process loopback for active mpv,
+/// - macOS: CoreAudio inclusive mpv process tap over a private aggregate device.
 ///
 /// The callback receives the smoothed bands plus the instant of
 /// emission, so the app can measure capture→analysis→receive latency. When
 /// `VOLNA_VIS_TIMING` is set, per-emit stage timings (capture read duration
 /// and interval, analysis duration, emit interval) are appended to the log.
 pub fn spawn_audio_capture(
+    audio_client: String,
+    target_pid: u32,
     on_bands: impl Fn(Vec<f32>, Instant) + Send + 'static,
 ) -> Option<VisualizerHandle> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = audio_client;
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let _ = target_pid;
     #[cfg(target_os = "linux")]
     {
-        spawn_linux_capture(on_bands)
+        spawn_linux_capture(audio_client, on_bands)
     }
     #[cfg(target_os = "windows")]
     {
-        crate::visualizer_wasapi::spawn_capture(on_bands)
+        crate::visualizer_wasapi::spawn_capture(target_pid, on_bands)
     }
     #[cfg(target_os = "macos")]
     {
-        crate::visualizer_macos::spawn_capture(on_bands)
+        crate::visualizer_macos::spawn_capture(target_pid, on_bands)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
@@ -663,6 +671,7 @@ pub fn spawn_audio_capture(
 /// unsupported backend or a vanished monitor leaves the visualiser idle.
 #[cfg(target_os = "linux")]
 fn spawn_linux_capture(
+    audio_client: String,
     on_bands: impl Fn(Vec<f32>, Instant) + Send + 'static,
 ) -> Option<VisualizerHandle> {
     let explicit = std::env::var("PULSE_SERVER").ok();
@@ -675,16 +684,24 @@ fn spawn_linux_capture(
     let join = thread::Builder::new()
         .name("volna-visualizer".into())
         .spawn(move || {
-            let Some(monitor) = resolve_monitor(|args| {
-                if stop_worker.load(Ordering::Acquire) { return None; }
-                pactl_query(&server, args)
-            }) else { return; };
+            if !pactl_query(&server, &["info"])
+                .and_then(|v| v["server_name"].as_str().map(str::to_owned))
+                .is_some_and(|name| name.starts_with("PulseAudio (on PipeWire "))
+            { return; }
+            while !stop_worker.load(Ordering::Acquire) {
+                let Some((monitor, stream)) = resolve_monitor(&audio_client, |args| {
+                    if stop_worker.load(Ordering::Acquire) { return None; }
+                    pactl_query(&server, args)
+                }) else {
+                    thread::sleep(std::time::Duration::from_millis(120));
+                    continue;
+                };
             let mut stdout = {
                 // Publication is atomic against shutdown, so even a fast
                 // close during monitor discovery cannot orphan a recorder.
                 let mut slot = child_worker.lock().unwrap_or_else(|e| e.into_inner());
                 if stop_worker.load(Ordering::Acquire) { return; }
-                let Ok(mut proc) = monitor_capture_command(&server, &monitor)
+                let Ok(mut proc) = monitor_capture_command(&server, &monitor, stream)
                     .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
                     else { return; };
                 let Some(pipe) = proc.stdout.take() else {
@@ -744,6 +761,11 @@ fn spawn_linux_capture(
                 &format!("vis worker_stop wall={:.6}", wall_secs()),
             );
             reap_capture(&child_worker);
+            if !stop_worker.load(Ordering::Acquire) {
+                on_bands(Vec::new(), Instant::now());
+                thread::sleep(std::time::Duration::from_millis(120));
+            }
+            }
         }).ok()?;
     Some(VisualizerHandle {
         stop,
@@ -855,11 +877,12 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn monitor_capture_requests_interactive_record_latency() {
-        let cmd = monitor_capture_command("unix:/fixture/socket", "speaker.monitor");
+        let cmd = monitor_capture_command("unix:/fixture/socket", "speaker.monitor", 31);
         let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
         for required in [
             "--server=unix:/fixture/socket",
             "--device=speaker.monitor",
+            "--monitor-stream=31",
             "--property=node.dont-fallback=true",
             "--property=node.dont-reconnect=true",
         ] {
@@ -898,31 +921,29 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn refuses_legacy_pulse_before_lookup_and_never_uses_default_source() {
-        let native = serde_json::json!({"server_name":"pulseaudio","default_sink_name":"out","default_source_name":"microphone"});
-        assert_eq!(
-            resolve_monitor(|args| {
-                assert_eq!(args, ["info"]);
-                Some(native.clone())
-            }),
-            None
-        );
-        let info = serde_json::json!({"server_name":"PulseAudio (on PipeWire 1.x)","default_sink_name":"out","default_source_name":"mic"});
-        let choose = |name| {
-            resolve_monitor(|args| {
-                Some(if args == ["info"] {
-                    info.clone()
-                } else {
-                    serde_json::json!([{"name":"other","monitor_source":"other.monitor"},{"name":"out","monitor_source":name}])
-                })
+    fn only_the_current_deck_is_resolved_on_its_actual_sink() {
+        let inputs = serde_json::json!([
+            {"index":30,"sink":1,"properties":{"application.name":"browser"}},
+            {"index":31,"sink":2,"properties":{"application.name":"volna-fixture"}},
+            {"index":32,"sink":1,"properties":{"application.name":"volna-other-deck"}}
+        ]);
+        let lookup = |client, name| {
+            resolve_monitor(client, |args| match args {
+                ["list", "sink-inputs"] => Some(inputs.clone()),
+                ["list", "sinks"] => Some(serde_json::json!([
+                    {"index":1,"monitor_source":"system.monitor"},
+                    {"index":2,"monitor_source":name}
+                ])),
+                _ => panic!("must never ask for default source or sink"),
             })
         };
         assert_eq!(
-            choose("actual_output_monitor").as_deref(),
-            Some("actual_output_monitor")
+            lookup("volna-fixture", "headphones.monitor"),
+            Some(("headphones.monitor".into(), 31))
         );
+        assert_eq!(lookup("volna-missing", "headphones.monitor"), None);
         for bad in ["", "@DEFAULT_SOURCE@", "3", "bad device", "-d"] {
-            assert_eq!(choose(bad), None);
+            assert_eq!(lookup("volna-fixture", bad), None);
         }
     }
 

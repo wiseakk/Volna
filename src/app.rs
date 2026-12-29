@@ -82,6 +82,7 @@ pub enum AppEvent {
     /// instant (`None` for synthetic events in tests), used by the
     /// `VOLNA_VIS_TIMING` live-latency measurement.
     Audio(Vec<f32>, Option<Instant>),
+    CapturedAudio(u64, Vec<f32>, Instant),
 }
 
 /// One step of a download worker: queued, moving through slskd, or broken.
@@ -702,6 +703,13 @@ pub struct App {
     crate_autoplay: bool,
     pub visualizer_symbol_phase: u64,
     pub visualizer_handle: Option<VisualizerHandle>,
+    visualizer_epoch: u64,
+    #[cfg(target_os = "windows")]
+    visualizer_file: Option<crate::visualizer_file::FileSpectrumWorker>,
+    #[cfg(target_os = "macos")]
+    visualizer_retries: u8,
+    #[cfg(target_os = "macos")]
+    visualizer_retry_after: Option<Instant>,
     visualizer_requested: bool,
     /// Set once the Windows/macOS capture setup has failed, so the toast
     /// explaining the idle spectrum appears at most one time per run.
@@ -867,6 +875,13 @@ impl App {
                 ^ u64::from(std::process::id()),
             visualizer_symbol_phase: 0,
             visualizer_handle: None,
+            visualizer_epoch: 0,
+            #[cfg(target_os = "windows")]
+            visualizer_file: None,
+            #[cfg(target_os = "macos")]
+            visualizer_retries: 0,
+            #[cfg(target_os = "macos")]
+            visualizer_retry_after: None,
             visualizer_requested: false,
             visualizer_unavailable_notified: false,
             last_visualizer_update: now,
@@ -1145,6 +1160,12 @@ impl App {
             // These streams request a frame only when their samples are accepted.
             AppEvent::Audio(bands, stamp) => {
                 return self.handle_audio_event(bands, stamp, Instant::now());
+            }
+            AppEvent::CapturedAudio(epoch, bands, stamp) => {
+                if epoch == self.visualizer_epoch {
+                    self.handle_audio_event(bands, Some(stamp), Instant::now());
+                }
+                return;
             }
             AppEvent::Lyrics(event) => return self.handle_lyrics_event(event),
             AppEvent::Input(Event::Mouse(mouse)) if mouse.kind == MouseEventKind::Moved => return,
@@ -4601,6 +4622,7 @@ impl App {
     }
 
     fn start_current(&mut self, paused: bool, start: Option<f64>) {
+        self.sync_visualizer_process(false);
         self.cancel_crossfade();
         self.crossfade_failed = false;
         let Some(index) = self.current else {
@@ -4626,12 +4648,30 @@ impl App {
         let resolver = DefaultResolver;
         match resolver.resolve(&track.source) {
             Ok(media) => {
+                if self.mpv_error.is_some() || self.player.is_finished() {
+                    let generation = self.next_player_generation;
+                    self.next_player_generation = generation.wrapping_add(1);
+                    let tx = self.tx.clone();
+                    let replacement = Player::spawn(self.volume, self.muted, move |event| {
+                        let _ = tx.send(AppEvent::Deck { generation, event });
+                    });
+                    self.sync_visualizer_process(false);
+                    self.player_generation = generation;
+                    let old = std::mem::replace(&mut self.player, replacement);
+                    // Reap at most one retiring child; its events carry the old generation.
+                    if let Some(mut other) = self.retiring_player.take() {
+                        other.shutdown();
+                    }
+                    self.retire_player(old);
+                    self.mpv_error = None;
+                }
                 self.active = true;
                 self.load_deadline = Some(Instant::now() + LOAD_TIMEOUT);
                 let start_opt = (start_pos > 0.0).then_some(start_pos);
                 self.player.play(media, start_opt, paused);
             }
             Err(err) => {
+                self.player.stop();
                 self.active = false;
                 self.paused = true;
                 self.ended = false;
@@ -4900,6 +4940,11 @@ impl App {
         else {
             return;
         };
+        let event = match event {
+            PlayerEvent::ForLoad(id, event) if deck.player.is_current_load(id) => *event,
+            PlayerEvent::ForLoad(..) => return,
+            event => event,
+        };
         match event {
             PlayerEvent::FileLoaded if deck.phase == FadePhase::Loading => {
                 deck.phase = FadePhase::Ready;
@@ -4947,6 +4992,7 @@ impl App {
         let deck = self.incoming_deck.take().unwrap();
         let old = std::mem::replace(&mut self.player, deck.player);
         self.retire_player(old);
+        self.sync_visualizer_process(false);
         self.player_generation = deck.generation;
         self.lyric_seek_anchor = None;
         self.current = Some(deck.index);
@@ -5078,6 +5124,16 @@ impl App {
 
     fn handle_player_event(&mut self, event: PlayerEvent) {
         match event {
+            PlayerEvent::ForLoad(id, inner) => {
+                if self.active && self.player.is_current_load(id) {
+                    // A rejected loadfile does not necessarily unload the
+                    // previous item. Never strand audible playback behind an error.
+                    if matches!(*inner, PlayerEvent::Error(_)) {
+                        self.player.stop();
+                    }
+                    self.handle_player_event(*inner);
+                }
+            }
             PlayerEvent::TimePos(position) => {
                 if self.active && !self.awaiting_load && position.is_finite() && position >= 0.0 {
                     if let Some(seek) = self.in_flight_seek.as_mut() {
@@ -5114,6 +5170,9 @@ impl App {
             }
             PlayerEvent::Mute(muted) => self.muted = muted,
             PlayerEvent::FileLoaded => {
+                if !self.active || !self.awaiting_load {
+                    return;
+                }
                 self.last_tick = Instant::now();
                 self.mpv_error = None;
                 self.awaiting_load = false;
@@ -5125,10 +5184,18 @@ impl App {
                 }
             }
             PlayerEvent::FileEnded { reason, detail } => {
+                if !self.active || self.current.is_none() {
+                    return;
+                }
                 self.in_flight_seek = None;
                 self.lyric_seek_anchor = None;
                 match reason.as_str() {
                     "eof" => {
+                        // Older mpv releases may not report playlist IDs.
+                        // Do not advance a selection that hasn't loaded yet.
+                        if self.awaiting_load {
+                            return;
+                        }
                         if !self.promote_crossfade() {
                             self.on_track_ended();
                         }
@@ -5634,31 +5701,98 @@ impl App {
     }
 
     fn sync_visualizer_process(&mut self, requested: bool) {
-        // A missing parec must not cause another process launch on every frame.
-        if requested == self.visualizer_requested {
+        let target_pid = self.player.child_pid();
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        let requested = requested && target_pid != 0;
+        #[cfg(target_os = "windows")]
+        if requested && let Some(worker) = &self.visualizer_file {
+            if self.muted || self.volume == 0 {
+                worker.set_position(f64::NAN);
+                self.visualizer_bands.clear();
+            } else {
+                worker.set_position(self.position);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        let retry = requested
+            && self.visualizer_handle.is_none()
+            && self
+                .visualizer_retry_after
+                .is_some_and(|t| Instant::now() >= t)
+            && self.visualizer_retries <= 2;
+        #[cfg(not(target_os = "macos"))]
+        let retry = false;
+        if requested == self.visualizer_requested && !retry {
             return;
         }
         self.visualizer_requested = requested;
+        self.visualizer_epoch = self.visualizer_epoch.wrapping_add(1);
+        let epoch = self.visualizer_epoch;
         if !requested {
             if let Some(handle) = self.visualizer_handle.take() {
                 handle.shutdown();
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(worker) = self.visualizer_file.take() {
+                worker.shutdown();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                self.visualizer_retry_after = None;
+                self.visualizer_retries = 0;
             }
             self.visualizer_bands.clear();
             return;
         }
         let tx = self.tx.clone();
-        let handle = crate::visualizer::spawn_audio_capture(move |bands, emit| {
-            let _ = tx.send(AppEvent::Audio(bands, Some(emit)));
-        });
-        // Windows/macOS setup is synchronous, so `None` means the platform
-        // cannot provide capture (an old macOS without process taps, a
-        // missing symbol, an unsupported tap format, no render endpoint).
-        // Say so once per run instead of leaving the spectrum silently idle;
-        // Linux keeps its reference behaviour and simply stays idle.
+        let handle = crate::visualizer::spawn_audio_capture(
+            self.player.audio_client().to_owned(),
+            target_pid,
+            move |bands, emit| {
+                let _ = tx.send(AppEvent::CapturedAudio(epoch, bands, emit));
+            },
+        );
+        #[cfg(target_os = "windows")]
+        if handle.is_none() {
+            // Win10 lacks supported process-loopback on older builds. Analyze
+            // the selected local file at mpv's playback position instead;
+            // this is source audio, not the system mix or a microphone.
+            let path = self
+                .active_track()
+                .and_then(|t| t.local_path())
+                .map(std::path::Path::to_path_buf);
+            let tx = self.tx.clone();
+            self.visualizer_file = path.and_then(|path| {
+                crate::visualizer_file::FileSpectrumWorker::spawn(path, move |bands, emit| {
+                    let _ = tx.send(AppEvent::CapturedAudio(epoch, bands, emit));
+                })
+            });
+            if let Some(worker) = &self.visualizer_file {
+                worker.set_position(if self.muted || self.volume == 0 {
+                    f64::NAN
+                } else {
+                    self.position
+                });
+                self.toast_info("Visualizer: isolated local-file spectrum");
+                return;
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if handle.is_none() && self.visualizer_retries < 2 {
+            self.visualizer_retries += 1;
+            self.visualizer_retry_after = Some(
+                Instant::now() + Duration::from_millis(500 * u64::from(self.visualizer_retries)),
+            );
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.visualizer_retry_after = None;
+        }
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         if handle.is_none() && !self.visualizer_unavailable_notified {
             self.visualizer_unavailable_notified = true;
-            self.toast_warn("Audio capture unavailable; the visualiser stays idle");
+            self.toast_warn("Isolated audio capture unavailable; the visualiser stays idle");
         }
         self.visualizer_handle = handle;
     }
@@ -6005,6 +6139,10 @@ impl App {
         if let Some(handle) = self.visualizer_handle.take() {
             handle.shutdown();
         }
+        #[cfg(target_os = "windows")]
+        if let Some(worker) = self.visualizer_file.take() {
+            worker.shutdown();
+        }
         let state = self.persistable_state();
         let _ = state.save(&self.paths.state_file());
         self.cancel_crossfade();
@@ -6039,13 +6177,14 @@ impl App {
         }
         // Load watchdog: mpv can stay silent forever on an unreachable
         // stream. Report the failure and unblock the interface without
-        // killing the selection; a late file-loaded would still resume.
+        // losing the selection. Stop the load so a late reply cannot play unseen.
         if self.awaiting_load && self.load_deadline.is_some_and(|deadline| now >= deadline) {
             self.awaiting_load = false;
             self.load_deadline = None;
             self.active = false;
             self.paused = true;
             self.ended = false;
+            self.player.stop();
             let detail = "Playback did not start: mpv stayed silent (the track may be unreachable)";
             self.mpv_error = Some(detail.to_string());
             append_error_log(&self.paths.config_dir, detail);
@@ -6551,6 +6690,88 @@ mod tests {
         let toast = app.toast.as_ref().expect("watchdog should toast");
         assert_eq!(toast.kind, ToastKind::Error);
         assert!(toast.text.contains("did not start"));
+        app.handle_player_event(PlayerEvent::FileLoaded);
+        assert!(
+            !app.active && app.paused,
+            "late load must not revive a timed-out track"
+        );
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn missing_selection_stops_the_old_audio_and_timeout_stops_late_audio() {
+        let (mut app, base) = test_app("stop-audio");
+        let (player, stopped) = Player::test_stop_probe();
+        app.player = player;
+        app.queue = sample_tracks();
+        app.queue[0].source = TrackSource::Local {
+            path: base.join("absent.wav"),
+        };
+        app.active = true;
+        app.paused = false;
+        app.jump_to_queue_index(0, None);
+        stopped
+            .recv_timeout(Duration::from_secs(2))
+            .expect("previous file must be stopped");
+        assert!(!app.active && app.paused);
+        app.active = true;
+        app.paused = false;
+        app.awaiting_load = true;
+        app.load_deadline = Some(Instant::now() - Duration::from_secs(1));
+        app.on_frame(Instant::now());
+        stopped
+            .recv_timeout(Duration::from_secs(2))
+            .expect("timed-out load must be stopped");
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn old_load_completion_cannot_skip_selection_or_revive_a_clear() {
+        let (mut app, base) = test_app("load-identity");
+        app.queue = sample_tracks();
+        let local = base.join("fixture.wav");
+        std::fs::write(&local, b"synthetic path fixture").unwrap();
+        for t in &mut app.queue {
+            t.source = TrackSource::Local {
+                path: local.clone(),
+            };
+        }
+        app.jump_to_queue_index(0, None);
+        app.jump_to_queue_index(1, None);
+        let old_eof = PlayerEvent::ForLoad(
+            crate::player::LOAD_ID_BASE,
+            Box::new(PlayerEvent::FileEnded {
+                reason: "eof".into(),
+                detail: None,
+            }),
+        );
+        app.handle_player_event(old_eof.clone());
+        assert_eq!(app.current, Some(1));
+        assert!(app.awaiting_load);
+        app.queue_clear();
+        app.handle_player_event(old_eof);
+        app.handle_player_event(PlayerEvent::FileLoaded);
+        assert!(app.current.is_none() && !app.active);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn selecting_play_after_ipc_failure_replaces_worker_and_ignores_retired_events() {
+        let (mut app, base) = test_app("retry-dead-mpv");
+        app.queue = sample_tracks();
+        app.current = Some(0);
+        let local = base.join("fixture.wav");
+        std::fs::write(&local, b"synthetic path fixture").unwrap();
+        app.queue[0].source = TrackSource::Local { path: local };
+        let old_generation = app.player_generation;
+        app.handle_player_event(PlayerEvent::Error("mpv connection closed".into()));
+        app.start_current(false, None);
+        assert_ne!(app.player_generation, old_generation);
+        app.handle_event(AppEvent::Deck {
+            generation: old_generation,
+            event: PlayerEvent::Error("broken pipe".into()),
+        });
+        assert!(app.active && app.awaiting_load && app.mpv_error.is_none());
         finish(&mut app, base);
     }
 
