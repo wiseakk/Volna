@@ -699,6 +699,7 @@ pub struct App {
     pub lyrics_attempted_id: Option<String>,
     pub visualizer_bands: Vec<f32>,
     crate_rng: u64,
+    crate_autoplay: bool,
     pub visualizer_symbol_phase: u64,
     pub visualizer_handle: Option<VisualizerHandle>,
     visualizer_requested: bool,
@@ -859,6 +860,7 @@ impl App {
             lyrics_track_id: None,
             lyrics_attempted_id: None,
             visualizer_bands: Vec::new(),
+            crate_autoplay: false,
             crate_rng: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64)
@@ -2883,7 +2885,59 @@ impl App {
         }
         let count = tracks.len();
         self.queue_mix_next(tracks, &order, played);
-        self.toast_success(format!("Crate Mix: queued {count}"));
+        self.radio_enabled = false;
+        self.radio_anchor = None;
+        self.crate_autoplay = true;
+        self.toast_success(format!("Crate Mix: queued {count} · endless"));
+    }
+
+    fn extend_crate_tail(&mut self) {
+        if !self.crate_autoplay
+            || self.repeat != RepeatMode::Off
+            || self.pending_restore.is_some()
+            || self.next_after(self.current, false).is_some()
+        {
+            return;
+        }
+        let order = self.mix_play_order();
+        let played = self.mix_played_count(&order);
+        if played == 0 || played != order.len() {
+            return;
+        }
+        // Exclude the last few recordings, falling back to excluding only
+        // the current one when the whole library is smaller than the window.
+        let recent: Vec<_> = order[played.saturating_sub(12)..played]
+            .iter()
+            .map(|&i| self.queue[i].clone())
+            .collect();
+        self.crate_rng = self.crate_rng.wrapping_add(0x9e3779b97f4a7c15);
+        let entries = make_random_mix(&self.library.tracks, &recent, self.crate_rng);
+        let pick = entries.into_iter().next().or_else(|| {
+            if recent.len() <= 1 {
+                return None;
+            }
+            make_random_mix(
+                &self.library.tracks,
+                &recent[recent.len() - 1..],
+                self.crate_rng,
+            )
+            .into_iter()
+            .next()
+        });
+        if let Some(track) = pick.and_then(|entry| {
+            self.library
+                .tracks
+                .iter()
+                .find(|track| track.id == entry.track_id && track.local_path().is_some())
+                .cloned()
+        }) {
+            // Append (rather than insert) to preserve existing play order,
+            // including the shuffle order and a manual queue tail.
+            self.queue_add_tracks(vec![track]);
+        } else {
+            // No distinct local track exists. Don't spin on every frame.
+            self.crate_autoplay = false;
+        }
     }
 
     fn queue_mix_next(
@@ -2963,6 +3017,7 @@ impl App {
             self.toast_info("My Wave needs local tracks");
             return;
         }
+        self.crate_autoplay = false;
         self.radio_enabled = true;
         self.radio_anchor = None;
         self.toast_success("My Wave on · W to stop adding");
@@ -4529,6 +4584,7 @@ impl App {
             return;
         }
         self.cancel_deferred_restore();
+        self.crate_autoplay = false;
         self.queue = tracks;
         let start = start.min(self.queue.len() - 1);
         self.current = Some(start);
@@ -4970,6 +5026,7 @@ impl App {
     }
 
     fn next_track(&mut self) {
+        self.extend_crate_tail();
         if self.radio_enabled
             && self.active
             && !self.awaiting_load
@@ -5001,6 +5058,7 @@ impl App {
 
     fn on_track_ended(&mut self) {
         self.awaiting_load = false;
+        self.extend_crate_tail();
         if self.repeat == RepeatMode::One && self.current.is_some() {
             self.start_current(false, None);
             return;
@@ -5336,6 +5394,7 @@ impl App {
             self.current = Some(current - 1);
         }
         if self.queue.is_empty() {
+            self.crate_autoplay = false;
             self.current = None;
             self.duration = 0.0;
             self.position = 0.0;
@@ -5371,6 +5430,7 @@ impl App {
     }
 
     fn queue_clear(&mut self) {
+        self.crate_autoplay = false;
         self.cancel_crossfade();
         self.cancel_deferred_restore();
         self.queue.clear();
@@ -5398,6 +5458,9 @@ impl App {
 
     /// Updates cover target from the current terminal area and starts loads.
     pub fn prepare(&mut self, area: Rect) -> crate::ui::Layout {
+        if self.active && !self.awaiting_load {
+            self.extend_crate_tail();
+        }
         self.prepare_radio();
         self.prepare_lists();
         let layout = crate::ui::compute_layout_with(area, self.layout_options());
@@ -7528,6 +7591,75 @@ mod tests {
         assert!(app.active && !app.paused);
         assert_eq!(app.queue.len(), 9);
         assert_eq!(app.compute_next(), Some(5));
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn endless_crate_fills_only_the_playback_tail_and_keeps_albums_finite() {
+        let (mut app, base) = test_app("endless-crate-tail");
+        let tracks = sample_tracks();
+        app.library = Library::new(tracks.clone());
+        app.queue = vec![tracks[0].clone()];
+        app.current = Some(0);
+        app.active = true;
+        app.paused = false;
+        app.open_random_crate_mix();
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let initial = app.queue.len();
+        assert!(initial > 1);
+        let area = Rect::new(0, 0, 120, 32);
+        app.prepare(area);
+        assert_eq!(app.queue.len(), initial, "don't append until the tail");
+        for _ in 0..(tracks.len() * 2) {
+            app.current = Some(app.queue.len() - 1);
+            let current = app.active_track().unwrap().id.clone();
+            let len = app.queue.len();
+            app.prepare(area);
+            assert_eq!(app.queue.len(), len + 1, "append exactly one local track");
+            assert_ne!(app.queue.last().unwrap().id, current);
+            assert_eq!(app.compute_next(), Some(len));
+            app.prepare(area);
+            assert_eq!(app.queue.len(), len + 1, "redraws must not add duplicates");
+        }
+        app.current = Some(app.queue.len() - 1);
+        let len = app.queue.len();
+        app.on_track_ended(); // EOF can arrive before another render.
+        assert_eq!(app.queue.len(), len + 1);
+        assert_eq!(app.current, Some(len));
+        let album = vec![tracks[0].clone(), tracks[1].clone()];
+        app.play_from_list(album, 1);
+        app.active = true;
+        app.prepare(area);
+        app.on_track_ended();
+        assert_eq!(app.queue.len(), 2);
+        assert!(app.ended);
+        finish(&mut app, base);
+    }
+
+    #[test]
+    fn endless_crate_appends_in_shuffled_playback_order_on_manual_next() {
+        let (mut app, base) = test_app("endless-crate-shuffle");
+        let tracks = sample_tracks();
+        app.library = Library::new(tracks.clone());
+        app.queue = vec![tracks[0].clone()];
+        app.current = Some(0);
+        app.shuffle = true;
+        app.shuffle_order = vec![0];
+        app.open_random_crate_mix();
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let len = app.queue.len();
+        app.shuffle_order.rotate_right(1);
+        app.current = app.shuffle_order.last().copied();
+        app.next_track();
+        assert_eq!(app.queue.len(), len + 1);
+        assert_eq!(app.shuffle_order.last(), Some(&len));
+        assert_eq!(app.current, Some(len));
+        app.queue_clear();
+        app.queue_add_tracks(vec![tracks[0].clone()]);
+        app.active = true;
+        app.on_track_ended();
+        assert_eq!(app.queue.len(), 1);
+        assert!(app.ended);
         finish(&mut app, base);
     }
 
