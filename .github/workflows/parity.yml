@@ -17,7 +17,7 @@ on:
   # trigger registers the workflow and permits source fixes on this trial
   # release branch to run again; the job gate still skips ordinary parity pushes.
   push:
-    branches: [parity/windows-macos, release/parity-trial-4]
+    branches: [parity/windows-macos, release/parity-trial-5]
     paths: ['.github/workflows/parity.yml', 'src/**', 'Cargo.toml', 'Cargo.lock']
   workflow_dispatch:
 
@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/parity-trial-4'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/parity-trial-5'
     strategy:
       fail-fast: false
       matrix:
@@ -62,7 +62,7 @@ jobs:
         shell: bash
         run: |
           ver="$(awk '/^\[package\]/{p=1} p && /^version/{print; exit}' Cargo.toml | cut -d'"' -f2)"
-          echo "stage=Volna-$ver-parity-${{ matrix.platform }}" >> "$GITHUB_OUTPUT"
+          echo "stage=Volna-$ver-parity.5-${{ matrix.platform }}" >> "$GITHUB_OUTPUT"
       - name: Test release regressions (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --locked --lib
@@ -505,7 +505,7 @@ jobs:
           cp -r third_party_licenses "$stage/"
           ( cd "$stage" && shasum -a 256 volna mpv volna-slskd/slskd \
             kitty.app/Contents/MacOS/kitty README.md README-PARITY-RU.txt \
-            SLSKD-NOTICE.md THIRD_PARTY_NOTICES.md > SHA256SUMS.txt )
+            SLSKD-NOTICE.md THIRD_PARTY_NOTICES.md Volna.app/Contents/Resources/Scripts/main.scpt > SHA256SUMS.txt )
           tar -czf "$stage.tar.gz" "$stage"
           shasum -a 256 "$stage.tar.gz" > "$stage.tar.gz.sha256"
       - name: Smoke the binaries (macOS)
@@ -525,9 +525,9 @@ jobs:
             Volna-*.${{ matrix.archive }}
             Volna-*.${{ matrix.archive }}.sha256
 
-  publish-parity4:
+  publish-parity5:
     # Never runs on main or any other trial branch.
-    if: github.repository == 'wiseakk/Volna' && github.ref == 'refs/heads/release/parity-trial-4'
+    if: github.repository == 'wiseakk/Volna' && github.ref == 'refs/heads/release/parity-trial-5'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -579,7 +579,7 @@ jobs:
                       with read_member(root + name) as f:
                           assert hashlib.file_digest(f, "sha256").hexdigest() == digest, name
                   print(p.name, len(lines), "internal hashes verified")
-              shutil.copyfile(p, pathlib.Path("release", "Volna-0.3.0-parity.4-" + suffix))
+              shutil.copyfile(p, pathlib.Path("release", "Volna-0.3.0-parity.5-" + suffix))
           PYVERIFY
           cd release
           sha256sum -- Volna-* > SHA256SUMS.txt
@@ -592,22 +592,25 @@ jobs:
           EXACT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          tag=volna-0.3.0-parity.4
+          tag=volna-0.3.0-parity.5
           cd release
           if gh release view "$tag" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
             echo "Release or tag already exists; refusing to overwrite"; exit 1
           fi
           cat > ../notes.md <<'NOTES'
-          Пробная сборка для Linux x64, Windows x64 и Intel macOS.
+          Пробная сборка для Intel Mac, Windows x64 и Linux x64. Стабильный выпуск не меняется.
 
-          - Восстановление mpv после разрыва IPC; устаревшие события загрузки и EOF игнорируются при смене трека; исправлена остановка при ошибке выбора файла и тайм-ауте.
-          - Windows: независимые чтение и запись именованного канала. Добавлен отдельный регрессионный тест.
-          - Визуализатор слушает конкретный поток mpv на Linux и поддерживаемых Windows/macOS. На старой Windows 10 при отсутствии process loopback резервный анализатор декодирует только локальный файл в позиции воспроизведения (без системного звука, без учёта выходных эффектов и кроссфейда; неподдерживаемые форматы остаются без визуализации).
-          - Сохранены бесконечный ремикс, исправления синхролирики и поиска альбомов.
+          ### Исправления macOS
+          - Комплектный mpv теперь запускается без неподдерживаемого флага `--osc=no`. Исправлена ошибка «mpv unavailable» при запуске.
+          - Исправлен вылет при включении визуализатора. Bars, Wave и Symbols реагируют на звук Volna, а не на весь системный выход.
+          - Volna.app запускается из папок с кириллицей и пробелами. При необходимости лаунчер создаёт временную копию Kitty и убирает её после выхода.
 
-          Нативные пользовательские окна, аудиоустройства и разрешения Windows/macOS отдельно не проверены. Этот выпуск не заменяет стабильный Latest.
+          ### Запуск и проверка
+          Распакуйте архив целиком. На Mac откройте **Volna.app**, на Windows — **volna-launch.exe**, на Linux выполните **./install.sh**. Не отделяйте лаунчер от остальных файлов.
+
+          На Intel Mac с macOS 15.7.7 локальная сборка из этих исходников прошла проверку воспроизведения FLAC/MP3, перемотки по тексту, изоляции визуализатора и восстановления после остановки mpv. В CI добавлены нативные тесты запуска комплектного mpv и параметров CoreFoundation. Windows и Linux этого выпуска проверены в CI, без повторного тестирования на пользовательских устройствах.
           NOTES
-          gh release create "$tag" --target "$EXACT_SHA" --draft --prerelease --latest=false --title 'Volna 0.3.0-parity.4 — исправления воспроизведения и визуализатора' --notes-file ../notes.md Volna-* SHA256SUMS.txt
+          gh release create "$tag" --target "$EXACT_SHA" --draft --prerelease --latest=false --title 'Volna 0.3.0-parity.5 — исправления для Intel Mac' --notes-file ../notes.md Volna-* SHA256SUMS.txt
           gh release view "$tag" --json isDraft,isPrerelease,targetCommitish,assets > ../draft.json
           python3 - <<'PYVERIFY'
           import hashlib, json, os, pathlib
