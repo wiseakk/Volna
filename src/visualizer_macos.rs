@@ -92,9 +92,9 @@ struct AudioBufferList {
     m_buffers: [AudioBuffer; 1],
 }
 
-/// The `AudioDeviceIOProc` callback signature (7 arguments, C-unwind). The
+/// The `AudioDeviceIOProc` callback signature (7 arguments, C ABI). The
 /// timestamp parameters are never touched, so they stay opaque pointers.
-type IOProcFn = unsafe extern "C-unwind" fn(
+type IOProcFn = unsafe extern "C" fn(
     AudioObjectID,
     *const c_void,
     *const AudioBufferList,
@@ -172,21 +172,21 @@ impl MonoRing {
 
 /// Typed `objc_msgSend` shapes used by the tap setup. Integer arguments are
 /// register-passed, so the BOOL/NSInteger widths only matter for the value.
-type MsgSend0 = unsafe fn(Class, Sel) -> *mut c_void;
-type MsgSend1 = unsafe fn(*mut c_void, Sel, *mut c_void);
+type MsgSend0 = unsafe extern "C" fn(Class, Sel) -> *mut c_void;
+type MsgSend1 = unsafe extern "C" fn(*mut c_void, Sel, *mut c_void);
 type MsgSendInit = unsafe extern "C" fn(*mut c_void, Sel, *mut c_void) -> *mut c_void;
 type MsgNumber = unsafe extern "C" fn(Class, Sel, u32) -> *mut c_void;
-type MsgSendMute = unsafe fn(*mut c_void, Sel, i64);
-type MsgSendBool = unsafe fn(*mut c_void, Sel, i32);
-type MsgSendVoid = unsafe fn(*mut c_void, Sel);
+type MsgSendMute = unsafe extern "C" fn(*mut c_void, Sel, i64);
+type MsgSendBool = unsafe extern "C" fn(*mut c_void, Sel, i8);
+type MsgSendVoid = unsafe extern "C" fn(*mut c_void, Sel);
 
 /// Function pointers resolved through `dlsym`, grouped so the worker owns
 /// everything it needs for teardown without any link-time dependency. Every
 /// member is a function pointer, so the struct is `Send`/`Sync` as is.
 struct CoreAudioApi {
     // libobjc
-    look_up_class: unsafe fn(*const c_char) -> Class,
-    sel_register_name: unsafe fn(*const c_char) -> Sel,
+    look_up_class: unsafe extern "C" fn(*const c_char) -> Class,
+    sel_register_name: unsafe extern "C" fn(*const c_char) -> Sel,
     msg_alloc: MsgSend0,
     msg_init: MsgSendInit,
     msg_set_mute: MsgSendMute,
@@ -195,8 +195,8 @@ struct CoreAudioApi {
     msg_release: MsgSendVoid,
     msg_number: MsgNumber,
     // CoreFoundation
-    cf_string_create: unsafe fn(*mut c_void, *const c_char, u32) -> *mut c_void,
-    cf_dict_create: unsafe fn(
+    cf_string_create: unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> *mut c_void,
+    cf_dict_create: unsafe extern "C" fn(
         *mut c_void,
         *const *const c_void,
         *const *const c_void,
@@ -205,8 +205,8 @@ struct CoreAudioApi {
         *const c_void,
     ) -> *mut c_void,
     cf_array_create:
-        unsafe fn(*mut c_void, *const *const c_void, i64, *const c_void) -> *mut c_void,
-    cf_release: unsafe fn(*mut c_void),
+        unsafe extern "C" fn(*mut c_void, *const *const c_void, i64, *const c_void) -> *mut c_void,
+    cf_release: unsafe extern "C" fn(*mut c_void),
     // Shared boolean constants for dictionary values (data symbols, not
     // functions): no allocation, no ownership bookkeeping.
     bool_true: *mut c_void,
@@ -217,7 +217,7 @@ struct CoreAudioApi {
     dict_value_callbacks: *const c_void,
     array_callbacks: *const c_void,
     // CoreAudio
-    get_property_data: unsafe fn(
+    get_property_data: unsafe extern "C" fn(
         AudioObjectID,
         *const AudioObjectPropertyAddress,
         u32,
@@ -225,15 +225,19 @@ struct CoreAudioApi {
         *mut u32,
         *mut c_void,
     ) -> OSStatus,
-    create_process_tap: unsafe fn(*const c_void, *mut AudioObjectID) -> OSStatus,
-    destroy_process_tap: unsafe fn(AudioObjectID) -> OSStatus,
-    create_aggregate_device: unsafe fn(*const c_void, *mut AudioObjectID) -> OSStatus,
-    destroy_aggregate_device: unsafe fn(AudioObjectID) -> OSStatus,
-    create_io_proc_id:
-        unsafe fn(AudioObjectID, IOProcFn, *mut c_void, *mut Option<IOProcFn>) -> OSStatus,
-    destroy_io_proc_id: unsafe fn(AudioObjectID, Option<IOProcFn>) -> OSStatus,
-    device_start: unsafe fn(AudioObjectID, Option<IOProcFn>) -> OSStatus,
-    device_stop: unsafe fn(AudioObjectID, Option<IOProcFn>) -> OSStatus,
+    create_process_tap: unsafe extern "C" fn(*const c_void, *mut AudioObjectID) -> OSStatus,
+    destroy_process_tap: unsafe extern "C" fn(AudioObjectID) -> OSStatus,
+    create_aggregate_device: unsafe extern "C" fn(*const c_void, *mut AudioObjectID) -> OSStatus,
+    destroy_aggregate_device: unsafe extern "C" fn(AudioObjectID) -> OSStatus,
+    create_io_proc_id: unsafe extern "C" fn(
+        AudioObjectID,
+        IOProcFn,
+        *mut c_void,
+        *mut Option<IOProcFn>,
+    ) -> OSStatus,
+    destroy_io_proc_id: unsafe extern "C" fn(AudioObjectID, Option<IOProcFn>) -> OSStatus,
+    device_start: unsafe extern "C" fn(AudioObjectID, Option<IOProcFn>) -> OSStatus,
+    device_stop: unsafe extern "C" fn(AudioObjectID, Option<IOProcFn>) -> OSStatus,
 }
 
 /// Resolves every symbol through `dlopen`/`dlsym`. Returns `None` when a
@@ -282,16 +286,27 @@ fn load_api() -> Option<CoreAudioApi> {
         };
     }
 
+    // CFBooleanRef globals are pointer slots, unlike the callback
+    // structs below, which are exported by value. Passing a slot as a
+    // CF object crashes the dictionary's retain callback.
+    let boolean = |name: &[u8]| {
+        let slot = data_sym(corefoundation, name)?;
+        // SAFETY: only called for kCFBooleanTrue and kCFBooleanFalse,
+        // both exported as const CFBooleanRef by CoreFoundation.
+        let value = unsafe { slot.cast::<*mut c_void>().read() };
+        (!value.is_null()).then_some(value)
+    };
+
     Some(CoreAudioApi {
         look_up_class: fnp!(
             libobjc,
             b"objc_lookUpClass\0",
-            unsafe fn(*const c_char) -> Class
+            unsafe extern "C" fn(*const c_char) -> Class
         ),
         sel_register_name: fnp!(
             libobjc,
             b"sel_registerName\0",
-            unsafe fn(*const c_char) -> Sel
+            unsafe extern "C" fn(*const c_char) -> Sel
         ),
         msg_alloc: fnp!(libobjc, b"objc_msgSend\0", MsgSend0),
         msg_init: fnp!(libobjc, b"objc_msgSend\0", MsgSendInit),
@@ -303,12 +318,12 @@ fn load_api() -> Option<CoreAudioApi> {
         cf_string_create: fnp!(
             corefoundation,
             b"CFStringCreateWithCString\0",
-            unsafe fn(*mut c_void, *const c_char, u32) -> *mut c_void
+            unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> *mut c_void
         ),
         cf_dict_create: fnp!(
             corefoundation,
             b"CFDictionaryCreate\0",
-            unsafe fn(
+            unsafe extern "C" fn(
                 *mut c_void,
                 *const *const c_void,
                 *const *const c_void,
@@ -320,11 +335,20 @@ fn load_api() -> Option<CoreAudioApi> {
         cf_array_create: fnp!(
             corefoundation,
             b"CFArrayCreate\0",
-            unsafe fn(*mut c_void, *const *const c_void, i64, *const c_void) -> *mut c_void
+            unsafe extern "C" fn(
+                *mut c_void,
+                *const *const c_void,
+                i64,
+                *const c_void,
+            ) -> *mut c_void
         ),
-        cf_release: fnp!(corefoundation, b"CFRelease\0", unsafe fn(*mut c_void)),
-        bool_true: data_sym(corefoundation, b"kCFBooleanTrue\0")?,
-        bool_false: data_sym(corefoundation, b"kCFBooleanFalse\0")?,
+        cf_release: fnp!(
+            corefoundation,
+            b"CFRelease\0",
+            unsafe extern "C" fn(*mut c_void)
+        ),
+        bool_true: boolean(b"kCFBooleanTrue\0")?,
+        bool_false: boolean(b"kCFBooleanFalse\0")?,
         dict_key_callbacks: data_sym(corefoundation, b"kCFTypeDictionaryKeyCallBacks\0")?
             as *const c_void,
         dict_value_callbacks: data_sym(corefoundation, b"kCFTypeDictionaryValueCallBacks\0")?
@@ -333,7 +357,7 @@ fn load_api() -> Option<CoreAudioApi> {
         get_property_data: fnp!(
             coreaudio,
             b"AudioObjectGetPropertyData\0",
-            unsafe fn(
+            unsafe extern "C" fn(
                 AudioObjectID,
                 *const AudioObjectPropertyAddress,
                 u32,
@@ -345,42 +369,47 @@ fn load_api() -> Option<CoreAudioApi> {
         create_process_tap: fnp!(
             coreaudio,
             b"AudioHardwareCreateProcessTap\0",
-            unsafe fn(*const c_void, *mut AudioObjectID) -> OSStatus
+            unsafe extern "C" fn(*const c_void, *mut AudioObjectID) -> OSStatus
         ),
         destroy_process_tap: fnp!(
             coreaudio,
             b"AudioHardwareDestroyProcessTap\0",
-            unsafe fn(AudioObjectID) -> OSStatus
+            unsafe extern "C" fn(AudioObjectID) -> OSStatus
         ),
         create_aggregate_device: fnp!(
             coreaudio,
             b"AudioHardwareCreateAggregateDevice\0",
-            unsafe fn(*const c_void, *mut AudioObjectID) -> OSStatus
+            unsafe extern "C" fn(*const c_void, *mut AudioObjectID) -> OSStatus
         ),
         destroy_aggregate_device: fnp!(
             coreaudio,
             b"AudioHardwareDestroyAggregateDevice\0",
-            unsafe fn(AudioObjectID) -> OSStatus
+            unsafe extern "C" fn(AudioObjectID) -> OSStatus
         ),
         create_io_proc_id: fnp!(
             coreaudio,
             b"AudioDeviceCreateIOProcID\0",
-            unsafe fn(AudioObjectID, IOProcFn, *mut c_void, *mut Option<IOProcFn>) -> OSStatus
+            unsafe extern "C" fn(
+                AudioObjectID,
+                IOProcFn,
+                *mut c_void,
+                *mut Option<IOProcFn>,
+            ) -> OSStatus
         ),
         destroy_io_proc_id: fnp!(
             coreaudio,
             b"AudioDeviceDestroyIOProcID\0",
-            unsafe fn(AudioObjectID, Option<IOProcFn>) -> OSStatus
+            unsafe extern "C" fn(AudioObjectID, Option<IOProcFn>) -> OSStatus
         ),
         device_start: fnp!(
             coreaudio,
             b"AudioDeviceStart\0",
-            unsafe fn(AudioObjectID, Option<IOProcFn>) -> OSStatus
+            unsafe extern "C" fn(AudioObjectID, Option<IOProcFn>) -> OSStatus
         ),
         device_stop: fnp!(
             coreaudio,
             b"AudioDeviceStop\0",
-            unsafe fn(AudioObjectID, Option<IOProcFn>) -> OSStatus
+            unsafe extern "C" fn(AudioObjectID, Option<IOProcFn>) -> OSStatus
         ),
     })
 }
@@ -422,7 +451,7 @@ unsafe fn cf_string(api: &CoreAudioApi, s: &str) -> *mut c_void {
 /// # Safety
 /// `in_client_data` must be a valid [`CaptureContext`] pointer for the whole
 /// lifetime of the IOProc, per the SPSC discipline documented on [`MonoRing`].
-unsafe extern "C-unwind" fn io_proc(
+unsafe extern "C" fn io_proc(
     _in_device: AudioObjectID,
     _in_now: *const c_void,
     in_input_data: *const AudioBufferList,
@@ -605,6 +634,9 @@ fn setup(pid: u32) -> Option<CaptureSetup> {
     unsafe { (api.msg_set_mute)(tap_desc, sel_set_mute, 0) }; // CATapUnmuted = 0
     let sel_set_name = unsafe { (api.sel_register_name)(cstr(b"setName:\0")) };
     let tap_name = unsafe { cf_string(&api, "Volna visualizer tap") };
+    if tap_name.is_null() {
+        bail!();
+    }
     unsafe {
         (api.msg_set_name)(tap_desc, sel_set_name, tap_name);
         (api.cf_release)(tap_name); // setName copies the string
@@ -1041,6 +1073,20 @@ pub fn spawn_capture(
 #[cfg(test)]
 mod tests {
     use super::{MonoRing, RING_CAP};
+
+    #[test]
+    fn boolean_objects_match_exported_core_foundation_values() {
+        #[link(name = "CoreFoundation", kind = "framework")]
+        unsafe extern "C" {
+            static kCFBooleanTrue: *mut std::ffi::c_void;
+            static kCFBooleanFalse: *mut std::ffi::c_void;
+        }
+        let Some(api) = super::load_api() else { return }; // older macOS
+        unsafe {
+            assert_eq!(api.bool_true, kCFBooleanTrue);
+            assert_eq!(api.bool_false, kCFBooleanFalse);
+        }
+    }
 
     #[test]
     fn ring_round_trips_samples_in_order() {

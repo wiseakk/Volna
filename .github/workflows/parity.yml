@@ -514,6 +514,8 @@ jobs:
           set -euo pipefail
           "$PWD/${{ steps.version.outputs.stage }}/volna" --version
           "$PWD/${{ steps.version.outputs.stage }}/mpv" --version | head -1
+          VOLNA_TEST_MPV="$PWD/${{ steps.version.outputs.stage }}/mpv" cargo test --locked --lib packaged_mpv_accepts_startup_arguments -- --ignored
+          cargo test --locked --lib boolean_objects_match_exported_core_foundation_values
           echo 'macOS binary smoke: PASS'
 
       - uses: actions/upload-artifact@v4

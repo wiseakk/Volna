@@ -57,7 +57,7 @@
 
 ![Режим Focus: текст с таймкодами и символьный визуализатор](docs/volna-focus.png)
 
-- **Хочешь видеть бас?** В Focus нажимай **v**: столбцы, цельная волна, движущиеся символы или выключено. Это работает только на Linux: нужны `pactl`, `parec`, GNU `timeout` и локальный PipeWire-Pulse с монитором выхода. Визуализатор видит звук всего выхода, не только плеера.
+- **Хочешь видеть бас?** В Focus нажимай **v**: столбцы, цельная волна, движущиеся символы или выключено. Визуализатор реагирует только на Volna. Для Linux нужны `pactl`, `parec`, GNU `timeout` и локальный PipeWire-Pulse. В macOS может потребоваться разрешение на захват системного аудио, но не микрофона.
 - **Собираешь очередь на вечер?** Нажми **a** на треке, альбоме или исполнителе, затем **4**. В очереди **J / K** перемещают выбранный трек. Volna сохраняет очередь и позицию между запусками.
 - **Не любишь резкий стык?** В **5 → Crossfade** выбери **1–3 с**: при автоматическом переходе конец текущего трека перекроется с началом следующего. По умолчанию выключено. Ручной переход и короткие треки переключаются без наложения.
 - **Управляешь музыкой с панели рабочего стола?** Только на Linux: Volna отдаёт название, исполнителя и доступную обложку через MPRIS и принимает команды плеера. Нужны пользовательская сессия D-Bus и Python 3 с Gio/PyGObject. Если их нет, сам плеер продолжает работать.
@@ -189,6 +189,6 @@ Volna is a terminal player for **your own local music** on Linux, Windows and ma
 
 1. Install **mpv** (plus `ffmpeg` for Yandex downloads), then download the [release archive and SHA256SUMS.txt](https://github.com/wiseakk/Volna/releases/latest) for your system: `Volna-0.3.0-linux-x86_64.tar.gz` (glibc **2.43+**), `Volna-0.3.0-windows-x86_64.zip` or `Volna-0.3.0-macos-x86_64.tar.gz`. On older Linux systems build from source with Rust 1.89+ and `cargo build --release --locked`.
 2. Verify the archive with `sha256sum -c SHA256SUMS.txt` (Windows: `certutil -hashfile … SHA256`), extract it and run `./volna "$HOME/Music"` inside the extracted folder (`volna.exe "C:\Users\you\Music"` on Windows). Run `./install.sh` on Linux for a user-local app launcher.
-3. **Enter** plays the selection, **/** searches, **f** opens Focus, **v** changes the visualizer, and **?** shows all controls. The visualizer is Linux-only and needs a local PipeWire-Pulse output monitor, `pactl`, `parec` and GNU `timeout`; inline art needs a Kitty-graphics-compatible terminal.
+3. **Enter** plays the selection, **/** searches, **f** opens Focus, **v** changes the visualizer, and **?** shows all controls. The visualizer isolates the player stream on Linux, Windows and macOS; macOS may request system audio permission, not microphone access; inline art needs a Kitty-graphics-compatible terminal.
 4. Artwork and lyrics are checked locally first. Online metadata lookups are on by default; turn them off at **Settings → Online covers & lyrics**, or set `online = false` in the config before first launch for offline use.
 5. Yandex downloads need a signed-in Yandex Music token: run `volna --extract-yandex-token` (works on every platform) or set `VOLNA_YANDEX_TOKEN`. Soulseek (F6) uses a bundled slskd on Linux; on Windows/macOS point Volna at your own slskd via `slskd.key` / `VOLNA_SLSKD_API_KEY` (see the Russian section for the config snippet).

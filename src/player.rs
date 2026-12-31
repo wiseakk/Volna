@@ -1081,7 +1081,7 @@ fn spawn_mpv_inner(
         "--really-quiet",
         "--msg-level=all=no",
         "--load-scripts=no",
-        "--osc=no",
+        // No video window; Lua-free mpv does not recognize --osc.
         "--input-terminal=no",
         "--input-default-bindings=no",
         "--resume-playback=no",
@@ -1416,6 +1416,35 @@ mod tests {
     // PathBuf is only imported at module level under cfg(unix) above, but
     // the resolver tests below are platform-independent.
     use std::path::PathBuf;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires VOLNA_TEST_MPV set to the packaged macOS binary"]
+    fn packaged_mpv_accepts_startup_arguments() {
+        let path = std::env::temp_dir().join(format!("volna-test-{}.sock", std::process::id()));
+        let mut child = spawn_mpv_inner(
+            Command::new(std::env::var_os("VOLNA_TEST_MPV").unwrap()),
+            format!("--input-ipc-server={}", path.display()),
+            0.0,
+            true,
+            "volna-test",
+        )
+        .unwrap();
+        let start = Instant::now();
+        let ok = loop {
+            if child.try_wait().unwrap().is_some() || start.elapsed().as_secs() >= 5 {
+                break false;
+            }
+            if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+                break true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(path);
+        assert!(ok, "bundled mpv did not open its IPC socket");
+    }
 
     #[test]
     fn crossfade_gain_is_equal_power_and_clamps_to_exact_endpoints() {
